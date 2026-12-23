@@ -2554,109 +2554,255 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 6 END: GLASS OVERLAYS, QUICK HUD & V-TOGGLE] <<<<<<<<<<<<<<<<<<<<
-
-
--- >>>>>>>>>>>>>>>>>>>> [SECTION 7A START: 6-LAYER ANTI-HACKER COUNTER ENGINE] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 7A START: ANTI-HACKER v2 (REAL CLASSIFIER, VFX NUKER, EMPTY-PORTAL & TRAP)] >>>>>>>>>>>>>>>>>>>>
 do
-    AntiHacker.Active          = false
-    AntiHacker.StartTick       = 0
-    AntiHacker.EndTick         = 0
-    AntiHacker.CooldownUntil   = 0
-    AntiHacker.LastPortalTick  = 0
-    AntiHacker.LastPortalName  = ""
-    AntiHacker.AnchorPos       = nil
-    AntiHacker.SavedAuraState  = false
-    AntiHacker.LastFXName      = "DirectRemote"
-    AntiHacker.LastFXPos       = nil
-    AntiHacker.LastFXTick      = 0
-    AntiHacker.LastSuspectName = ""
-    AntiHacker.LastBlinkTick   = 0
-    AntiHacker.LastBlinkPlr    = nil
-    AntiHacker.BurstWindowTick = 0
-    AntiHacker.BurstDamageSum  = 0
-    AntiHacker.TrackedPosMap   = {}
-    AntiHacker.GhostPart       = nil
-    AntiHacker.GhostSphere     = nil
-    AntiHacker.GhostBillboard  = nil
-    AntiHacker.GhostExpireTick = 0
+    if Config.AntiHackerTrapMode == nil then Config.AntiHackerTrapMode = false end
+    if Config.AntiHackerLagShield == nil then Config.AntiHackerLagShield = true end
 
-    local function ClearGhostMarker()
-        AntiHacker.GhostExpireTick = 0
-        if AntiHacker.GhostSphere then
-            pcall(function() AntiHacker.GhostSphere:Destroy() end)
-            AntiHacker.GhostSphere = nil
+    local VirtualInputManager = nil
+    pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
+
+    AntiHacker.Active              = false
+    AntiHacker.StartTick           = 0
+    AntiHacker.EndTick             = 0
+    AntiHacker.CooldownUntil       = 0
+    AntiHacker.LastPortalTick      = 0
+    AntiHacker.LastPortalName      = ""
+    AntiHacker.AnchorPos           = nil
+    AntiHacker.SavedAuraState      = false
+    AntiHacker.LastKenRefreshTick  = 0
+    AntiHacker.LastPortalXTick     = 0
+    AntiHacker.LastSuspectName     = ""
+    AntiHacker.LastSuspectUserId   = nil
+    AntiHacker.BurstWindowTick     = 0
+    AntiHacker.BurstDamageSum      = 0
+    AntiHacker.JumpCounter         = 0
+    AntiHacker.LastSample4HzTick   = 0
+    AntiHacker.LastCombatPollTick  = 0
+    AntiHacker.LastPreHopCheckTick = 0
+    AntiHacker.TrapInProgress      = false
+    AntiHacker.TrapLastAttemptTick = 0
+    AntiHacker.VFXWindowTick       = 0
+    AntiHacker.VFXBurstCount       = 0
+    AntiHacker.VFXPurgeUntil       = 0
+    AntiHacker.TrackedPosMap       = {}
+    AntiHacker.Suspects            = {}
+
+    local HookedChars = setmetatable({}, { __mode = "k" })
+    local HookedPlrs  = setmetatable({}, { __mode = "k" })
+
+    local GroundCheckParams = RaycastParams.new()
+    GroundCheckParams.FilterType  = Enum.RaycastFilterType.Exclude
+    GroundCheckParams.IgnoreWater = true
+
+    local function GetSuspectRecord(plr)
+        if not plr or plr == LocalPlayer or Core.IsMobTarget(plr) then return nil end
+        local uid = plr.UserId
+        local rec = AntiHacker.Suspects[uid]
+        if not rec then
+            rec = {
+                DeathTimes    = {},
+                BlinkTimes    = {},
+                LastSpawnTick = 0,
+                LastPos       = nil,
+                DeadNearTick  = 0,
+                PhantomScore  = 0,
+                Tag           = nil,
+                LastTagTick   = 0
+            }
+            AntiHacker.Suspects[uid] = rec
         end
-        if AntiHacker.GhostBillboard then
-            pcall(function() AntiHacker.GhostBillboard:Destroy() end)
-            AntiHacker.GhostBillboard = nil
-        end
-        if AntiHacker.GhostPart then
-            pcall(function() AntiHacker.GhostPart:Destroy() end)
-            AntiHacker.GhostPart = nil
+        return rec
+    end
+
+    local function PruneOldTimes(list, now, maxAge)
+        for i = #list, 1, -1 do
+            if (now - list[i]) > maxAge then
+                table.remove(list, i)
+            end
         end
     end
 
-    local function SpawnPhantomVFXMarker(worldPos, labelText)
-        if not Config.AntiHackerVFXMarker or not worldPos then return end
-        ClearGhostMarker()
-        if not WorldVisualsFolder.Parent then WorldVisualsFolder.Parent = Workspace end
-
-        local part = Instance.new("Part")
-        part.Name         = "BFPhantomOriginAnchor"
-        part.Size         = Vector3.new(1.2, 1.2, 1.2)
-        part.Transparency = 1
-        part.Anchored     = true
-        part.CanCollide   = false
-        part.CanQuery     = false
-        part.CanTouch     = false
-        part.CFrame       = CFrame.new(worldPos)
-        part.Parent       = WorldVisualsFolder
-
-        local sphere = Instance.new("SphereHandleAdornment")
-        sphere.Name         = "BFPhantomOriginSphere"
-        sphere.Adornee      = part
-        sphere.Color3       = Theme.CrimsonAlert
-        sphere.Transparency = 0.25
-        sphere.Radius       = 4.5
-        sphere.AlwaysOnTop  = true
-        sphere.ZIndex       = 8
-        sphere.Parent       = VisualsFolder
-
-        local bb = Instance.new("BillboardGui")
-        bb.Name        = "BFPhantomOriginBillboard"
-        bb.Adornee     = part
-        bb.AlwaysOnTop = true
-        bb.Size        = UDim2.fromOffset(176, 36)
-        bb.StudsOffset = Vector3.new(0, 4.2, 0)
-        bb.Parent      = VisualsFolder
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size                   = UDim2.fromScale(1, 1)
-        lbl.BackgroundColor3       = Color3.fromRGB(24, 10, 14)
-        lbl.BackgroundTransparency = 0.22
-        lbl.Font                   = Enum.Font.GothamBlack
-        lbl.Text                   = labelText or "PHANTOM HIT ORIGIN"
-        lbl.TextColor3             = Color3.fromRGB(255, 76, 88)
-        lbl.TextStrokeTransparency = 0.2
-        lbl.TextSize               = 10
-        lbl.Parent                 = bb
-
-        local lc = Instance.new("UICorner")
-        lc.CornerRadius = UDim.new(0, 6)
-        lc.Parent       = lbl
-
-        local ls = Instance.new("UIStroke")
-        ls.Color     = Theme.CrimsonAlert
-        ls.Thickness = 1.2
-        ls.Parent    = lbl
-
-        AntiHacker.GhostPart       = part
-        AntiHacker.GhostSphere     = sphere
-        AntiHacker.GhostBillboard  = bb
-        AntiHacker.GhostExpireTick = os.clock() + 10.0
+    local function SetSuspectTag(plr, rec, tag)
+        if not rec then return end
+        local now = os.clock()
+        local prio = { ["[DEAD-TP]"] = 4, ["[RESET HACKER]"] = 3, ["[BLINK]"] = 2, ["[PHANTOM]"] = 1 }
+        local curP = rec.Tag and (prio[rec.Tag] or 0) or 0
+        local newP = tag and (prio[tag] or 0) or 0
+        if newP >= curP or (now - (rec.LastTagTick or 0)) > 25 then
+            rec.Tag         = tag
+            rec.LastTagTick = now
+        end
+        AntiHacker.LastSuspectName   = plr.Name
+        AntiHacker.LastSuspectUserId = plr.UserId
     end
 
-    -- Check if ANY living hostile player, NPC, boss, or sea beast is within radius
+    function AntiHacker.GetThreatTag(plr)
+        if not plr or Core.IsMobTarget(plr) then return nil end
+        local rec = AntiHacker.Suspects[plr.UserId]
+        if not rec or not rec.Tag then return nil end
+        if (os.clock() - (rec.LastTagTick or 0)) > 45 then
+            rec.Tag = nil
+            return nil
+        end
+        return rec.Tag
+    end
+
+    local function HasConfirmedHackerInServer()
+        local now = os.clock()
+        for uid, rec in pairs(AntiHacker.Suspects) do
+            if rec.Tag and (now - (rec.LastTagTick or 0)) <= 40 then
+                if rec.Tag == "[RESET HACKER]" or rec.Tag == "[DEAD-TP]" or rec.Tag == "[BLINK]" then
+                    local p = Players:GetPlayerByUserId(uid)
+                    if p and p.Parent == Players and not Core.IsPlayerAlliedOrTeammate(p) then
+                        return p, rec.Tag
+                    end
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    local function IsNearAnyPortal(pos)
+        local map = Core.GetActivePortalMap()
+        if not map or not pos then return false end
+        for _, pVec in pairs(map) do
+            if (pVec - pos).Magnitude <= 220 then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function AttachSuspectMonitors(plr)
+        if not plr or plr == LocalPlayer or Core.IsMobTarget(plr) then return end
+        local rec = GetSuspectRecord(plr)
+
+        local function HookChar(char)
+            if not char or HookedChars[char] then return end
+            HookedChars[char] = true
+            rec.LastSpawnTick = os.clock()
+            rec.LastPos       = nil
+
+            task.spawn(function()
+                local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 8)
+                if not hum or not State.Running then return end
+
+                local diedLogged = false
+                local function OnPlayerDied()
+                    if diedLogged or not State.Running then return end
+                    diedLogged = true
+                    local now  = os.clock()
+                    PruneOldTimes(rec.DeathTimes, now, 18.0)
+                    table.insert(rec.DeathTimes, now)
+
+                    if #rec.DeathTimes >= 2 then
+                        SetSuspectTag(plr, rec, "[RESET HACKER]")
+                        return
+                    end
+
+                    -- Mid-air quick reset check (requires open air underneath so Castle/Mansion spawn deaths aren't flagged)
+                    local hrp = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+                    if hrp and (now - (rec.LastSpawnTick or 0)) <= 6.0 and hrp.Position.Y > 120 then
+                        local okG, hit = pcall(function()
+                            GroundCheckParams.FilterDescendantsInstances = Core.BuildRaycastIgnoreList(char)
+                            return Workspace:Raycast(hrp.Position, Vector3.new(0, -35, 0), GroundCheckParams)
+                        end)
+                        if okG and not hit then
+                            SetSuspectTag(plr, rec, "[RESET HACKER]")
+                        end
+                    end
+                end
+
+                Core.TrackConn(hum.Died:Connect(OnPlayerDied))
+                Core.TrackConn(hum.HealthChanged:Connect(function(hp)
+                    if hp <= 0.5 then OnPlayerDied() end
+                end))
+            end)
+        end
+
+        if not HookedPlrs[plr] then
+            HookedPlrs[plr] = true
+            Core.TrackConn(plr.CharacterAdded:Connect(function(newChar)
+                if State.Running then HookChar(newChar) end
+            end))
+        end
+
+        local curChar = Core.GetCharacter(plr)
+        if curChar then HookChar(curChar) end
+    end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        AttachSuspectMonitors(p)
+    end
+    Core.TrackConn(Players.PlayerAdded:Connect(function(p)
+        if State.Running then AttachSuspectMonitors(p) end
+    end))
+    Core.TrackConn(Players.PlayerRemoving:Connect(function(p)
+        AntiHacker.Suspects[p.UserId]      = nil
+        AntiHacker.TrackedPosMap[p.UserId] = nil
+    end))
+    -- ========================================================================
+    -- [L5] ZERO-LAG VFX NUKER (ONLY FIRES DURING ACTIVE HACKER ESCAPE / LAG BOMB)
+    -- ========================================================================
+    local function StripSpamInstance(inst)
+        if not inst or not inst.Parent then return end
+        if inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Beam")
+            or inst:IsA("Fire") or inst:IsA("Smoke") or inst:IsA("Sparkles")
+        then
+            inst.Enabled = false
+        elseif inst:IsA("Explosion") then
+            inst.Visible = false
+        elseif inst:IsA("PointLight") or inst:IsA("SpotLight") or inst:IsA("SurfaceLight") then
+            inst.Enabled = false
+        elseif inst:IsA("Sound") then
+            inst.Volume = 0
+        end
+    end
+
+    task.spawn(function()
+        local wo = Core.GetWorldOriginFolder() or Workspace:WaitForChild("_WorldOrigin", 12)
+        if not wo or not State.Running then return end
+        Core.TrackConn(wo.ChildAdded:Connect(function(child)
+            -- Never touch ANY VFX unless Anti-Hacker AND Lag Shield are both ON
+            if not State.Running or not Config.AntiHackerMode or not Config.AntiHackerLagShield then
+                return
+            end
+
+            local now = os.clock()
+            local isEmergencyLagBomb = false
+
+            if not AntiHacker.Active then
+                -- Outside active escape: ONLY trigger on real hacker lag-bombs (65+ objects in 0.25s)
+                if not HasConfirmedHackerInServer() then return end
+                if (now - AntiHacker.VFXWindowTick) > 0.25 then
+                    AntiHacker.VFXWindowTick = now
+                    AntiHacker.VFXBurstCount = 1
+                else
+                    AntiHacker.VFXBurstCount += 1
+                end
+                if AntiHacker.VFXBurstCount >= 65 then
+                    AntiHacker.VFXPurgeUntil = now + 2.5
+                end
+                if now > AntiHacker.VFXPurgeUntil then return end
+                isEmergencyLagBomb = true
+            end
+
+            if AntiHacker.Active or isEmergencyLagBomb then
+                task.defer(function()
+                    if not child or not child.Parent then return end
+                    StripSpamInstance(child)
+                    for _, desc in ipairs(child:GetDescendants()) do
+                        StripSpamInstance(desc)
+                    end
+                end)
+            end
+        end))
+    end)
+
+    -- ========================================================================
+    -- HELPER SCANNERS (Hostile Radius, Portal Occupancy, Safe Zone Occupancy)
+    -- ========================================================================
     local function HasVisibleHostileWithin(myPos, radius)
         for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
             if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
@@ -2689,38 +2835,151 @@ do
         return false
     end
 
-    -- Server-wide scan (no 2500m cap) to identify the likeliest 30k / desync offender
-    function AntiHacker.Identify30kSuspect(myPos)
-        local bestPlr, bestScore, bestDist, bestTool = nil, -1, 0, "None"
-        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-            if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
+    local function GatherAllOtherPlayerPositions()
+        local list = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
                 local ch  = Core.GetCharacter(plr)
-                local hrp = Core.GetRootPart(plr)
-                if ch and hrp then
-                    local d     = (hrp.Position - myPos).Magnitude
-                    local score = 0
-                    if plr == AntiHacker.LastBlinkPlr and (os.clock() - AntiHacker.LastBlinkTick) <= 2.5 then
-                        score += 10
-                    end
-                    if Core.HasServerCombatFlag(plr) then score += 6 end
-                    if d >= 1500 then score += 4 end
-                    if d >= 5000 then score += 4 end
-                    if d >= 15000 then score += 3 end
-                    if hrp.AssemblyLinearVelocity.Magnitude < 1.2 and d >= 500 then score += 2 end
-                    local tool  = ch:FindFirstChildOfClass("Tool")
-                    local tName = tool and tool.Name or (ch:GetAttribute("Transformed") == true and "Transformed" or "None")
-                    if tool or ch:GetAttribute("Transformed") == true then score += 2 end
-                    if score > bestScore then
-                        bestScore = score; bestPlr = plr; bestDist = math.floor(d); bestTool = tName
-                    end
+                local hrp = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+                if hrp then
+                    table.insert(list, hrp.Position)
                 end
             end
         end
-        return bestPlr, bestDist, bestTool
+        return list
     end
 
-    -- L2: Frame-0 server defense burst (Ken + Race V3 + safe silent V4)
+    local function MinDistToPositions(point, posList)
+        local best = math.huge
+        for i = 1, #posList do
+            local d = (posList[i] - point).Magnitude
+            if d < best then best = d end
+        end
+        return best
+    end
+
+    -- Prefers portals with NO player (alive or dead) within 1,500 studs; else picks the emptiest portal
+    local function PickEmptiestPortal(myPos, excludeName)
+        local map = Core.GetActivePortalMap()
+        if not map then return nil, nil end
+        local others = GatherAllOtherPlayerPositions()
+
+        local emptyName, emptyVec, emptyMyDist = nil, nil, -1
+        local bestName, bestVec, bestOcc       = nil, nil, -1
+
+        for nm, vec in pairs(map) do
+            if nm ~= excludeName then
+                local occ    = MinDistToPositions(vec, others)
+                local myDist = (vec - myPos).Magnitude
+                if occ >= 1500 and myDist > emptyMyDist then
+                    emptyMyDist = myDist
+                    emptyName   = nm
+                    emptyVec    = vec
+                end
+                if occ > bestOcc then
+                    bestOcc  = occ
+                    bestName = nm
+                    bestVec  = vec
+                end
+            end
+        end
+
+        if emptyVec then return emptyName, emptyVec end
+        if bestVec then return bestName, bestVec end
+        if excludeName then return PickEmptiestPortal(myPos, nil) end
+        return nil, nil
+    end
+
+    local function PickClosestPortalToPos(targetPos)
+        local map = Core.GetActivePortalMap()
+        if not map or not targetPos then return nil, nil end
+        local bestName, bestVec, bestDist = nil, nil, math.huge
+        for nm, vec in pairs(map) do
+            local d = (vec - targetPos).Magnitude
+            if d < bestDist then
+                bestDist = d
+                bestName = nm
+                bestVec  = vec
+            end
+        end
+        return bestName, bestVec
+    end
+
+    local function PickEmptiestSafeZone()
+        local curSea = State.IsSea3 and 3 or (State.IsSea2 and 2 or 1)
+        local others = GatherAllOtherPlayerPositions()
+        local bestPos, bestOcc = nil, -1
+        local farPos, farOcc   = nil, -1
+
+        for _, sz in ipairs(FallbackSafeZones) do
+            if sz.Sea == curSea then
+                local occ = MinDistToPositions(sz.Pos, others)
+                if occ >= 800 and occ > farOcc then
+                    farOcc = occ
+                    farPos = sz.Pos
+                end
+                if occ > bestOcc then
+                    bestOcc = occ
+                    bestPos = sz.Pos
+                end
+            end
+        end
+        return farPos or bestPos or Core.GetNearestSafeZonePos(nil)
+    end
+
+    local function InvokePortalEntrance(name, vec)
+        if not vec then return false end
+        if not State.CommF_ then Core.ResolveCombatNet() end
+        if not State.CommF_ then return false end
+        AntiHacker.LastPortalTick = os.clock()
+        AntiHacker.LastPortalName = name or ""
+        task.spawn(function()
+            pcall(function() State.CommF_:InvokeServer("requestEntrance", vec) end)
+        end)
+        return true
+    end
+
+    -- ========================================================================
+    -- [L2] FRAME-0 SERVER DEFENSE STACK (Ken + Race V3 + Silent V4 + Portal X)
+    -- ========================================================================
+    local function TryPortalXFrames(char)
+        if not VirtualInputManager or not char then return end
+        local now = os.clock()
+        if (now - AntiHacker.LastPortalXTick) < 14.0 then return end
+
+        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+        local portalTool = nil
+        local eq = char:FindFirstChildOfClass("Tool")
+        if eq and string.find(string.lower(eq.Name or ""), "portal", 1, true) then
+            portalTool = eq
+        elseif bp then
+            for _, t in ipairs(bp:GetChildren()) do
+                if t:IsA("Tool") and string.find(string.lower(t.Name or ""), "portal", 1, true) then
+                    portalTool = t
+                    break
+                end
+            end
+        end
+        if not portalTool then return end
+
+        AntiHacker.LastPortalXTick = now
+        task.spawn(function()
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if portalTool.Parent ~= char and hum then
+                pcall(function() hum:EquipTool(portalTool) end)
+                task.wait(0.08)
+            end
+            pcall(function()
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.X, false, game)
+                task.wait(0.06)
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.X, false, game)
+            end)
+        end)
+    end
+
     local function FireFrame0ServerDefenses()
+        local now = os.clock()
+        AntiHacker.LastKenRefreshTick = now
         if not State.CommE then Core.ResolveCombatNet() end
         if State.CommE then
             task.spawn(function()
@@ -2731,9 +2990,11 @@ do
 
         local char = Core.GetCharacter(LocalPlayer)
         if not char then return end
+
+        TryPortalXFrames(char)
+
         if Core.IsRaceV4ActiveOnChar(char) then return end
         if char:GetAttribute("Transformed") == true or char:GetAttribute("BeastForm") == true then return end
-
         local re = char:FindFirstChild("RaceEnergy")
         local energyVal = (re and re:IsA("ValueBase") and tonumber(re.Value)) or tonumber(char:GetAttribute("RaceEnergy")) or 0
         if energyVal >= 1 then
@@ -2748,149 +3009,104 @@ do
         end
     end
 
-    -- L3: Server-enforced portal warp to the farthest SafeZone portal (avoiding excludeName)
-    local function WarpToFarthestPortal(myPos, excludeName)
-        if not State.CommF_ then Core.ResolveCombatNet() end
-        local map = Core.GetActivePortalMap()
-        if not State.CommF_ or not map then return false, nil, nil end
+    local function IdentifyBestSuspect(myPos)
+        local bestPlr, bestScore, bestDist = nil, -1, 0
+        local tagPrio = { ["[DEAD-TP]"] = 18, ["[RESET HACKER]"] = 15, ["[BLINK]"] = 12, ["[PHANTOM]"] = 6 }
 
-        local bestName, bestVec, farthest = nil, nil, -1
-        for nm, vec in pairs(map) do
-            if nm ~= excludeName then
-                local d = (vec - myPos).Magnitude
-                if d > farthest then
-                    farthest = d; bestName = nm; bestVec = vec
+        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+            if not Core.IsPlayerAlliedOrTeammate(plr) then
+                local rec   = AntiHacker.Suspects[plr.UserId]
+                local hrp   = Core.GetRootPart(plr)
+                local dist  = (hrp and myPos) and math.floor((hrp.Position - myPos).Magnitude) or 0
+                local score = 0
+
+                if rec and rec.Tag and (os.clock() - (rec.LastTagTick or 0)) <= 40 then
+                    score += (tagPrio[rec.Tag] or 0)
+                end
+                if Core.HasServerCombatFlag(plr) then score += 4 end
+                if rec then score += math.min(rec.PhantomScore or 0, 6) end
+                if score > bestScore and score >= 4 then
+                    bestScore = score
+                    bestPlr   = plr
+                    bestDist  = dist
                 end
             end
         end
-        if not bestVec then
-            for nm, vec in pairs(map) do
-                local d = (vec - myPos).Magnitude
-                if d > farthest then
-                    farthest = d; bestName = nm; bestVec = vec
-                end
-            end
-        end
-
-        if bestVec then
-            AntiHacker.LastPortalTick = os.clock()
-            AntiHacker.LastPortalName = bestName
-            task.spawn(function()
-                pcall(function() State.CommF_:InvokeServer("requestEntrance", bestVec) end)
-            end)
-            return true, bestName, bestVec
-        end
-        return false, nil, nil
+        return bestPlr, bestDist
     end
 
-    -- L5: VFX listener in _WorldOrigin & Workspace for phantom attack origins
-    local function InspectWorldVFX(child)
-        if not State.Running or not Config.AntiHackerMode or not State.IsLocalAlive then return end
-        local myChar = Core.GetCharacter(LocalPlayer)
-        local myHrp  = Core.GetRootPart(LocalPlayer)
-        if not myChar or not myHrp or child == WorldVisualsFolder or child == myChar then return end
-        if child:IsDescendantOf(myChar) then return end
-        local nmLow = string.lower(child.Name or "")
-        if nmLow == "bfwaterplatform" or nmLow == "bfbeamstart" or nmLow == "bfbeamend" or nmLow == "bfphantomoriginanchor" then
-            return
-        end
-
-        task.defer(function()
-            if not State.Running or not child or not child.Parent or not myHrp.Parent then return end
-            local pos = nil
-            if child:IsA("BasePart") then
-                pos = child.Position
-            elseif child:IsA("Model") then
-                local pp = child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart", true)
-                if pp then pos = pp.Position end
-            elseif child:IsA("Attachment") then
-                pos = child.WorldPosition
-            end
-            if not pos then return end
-            if (pos - myHrp.Position).Magnitude <= 50 then
-                AntiHacker.LastFXName = child.Name
-                AntiHacker.LastFXPos  = pos
-                AntiHacker.LastFXTick = os.clock()
-                if not HasVisibleHostileWithin(myHrp.Position, 230) and (os.clock() - (State.LastLocalDamageTick or 0)) <= 1.6 then
-                    SpawnPhantomVFXMarker(pos, "PHANTOM HIT ORIGIN")
-                end
-            end
-        end)
-    end
-
-    task.spawn(function()
-        local wo = Core.GetWorldOriginFolder() or Workspace:WaitForChild("_WorldOrigin", 10)
-        if wo and State.Running then
-            Core.TrackConn(wo.ChildAdded:Connect(InspectWorldVFX))
-        end
-        if State.Running then
-            Core.TrackConn(Workspace.ChildAdded:Connect(InspectWorldVFX))
-        end
-    end)
-
-    function AntiHacker.TriggerCounter(myHrp, triggerReason)
+    function AntiHacker.TriggerCounter(hrp, triggerReason)
         local now = os.clock()
-        if not Config.AntiHackerMode or not State.IsLocalAlive then return end
+        if not Config.AntiHackerMode or not State.IsLocalAlive or not hrp then return end
 
-        -- If already defending and still taking hits after 1.8s -> chain to a second DIFFERENT portal!
+        -- If already defending: bounce to second-emptiest portal (>= 1.6s cooldown), else 900-stud straight horizontal jump
         if AntiHacker.Active then
-            if (now - (AntiHacker.LastPortalTick or 0)) >= 1.8 then
-                local ok2, pName2, pVec2 = WarpToFarthestPortal(myHrp.Position, AntiHacker.LastPortalName)
-                if ok2 and pVec2 then
+            FireFrame0ServerDefenses()
+            if (now - (AntiHacker.LastPortalTick or 0)) >= 1.6 then
+                local pName2, pVec2 = PickEmptiestPortal(hrp.Position, AntiHacker.LastPortalName)
+                if pVec2 then
+                    InvokePortalEntrance(pName2, pVec2)
                     AntiHacker.AnchorPos = pVec2
-                    AntiHacker.EndTick   = math.max(AntiHacker.EndTick, now + 18.0)
-                    FireFrame0ServerDefenses()
-                    warn(string.format("[ANTI-HACKER] Chained Portal Escape -> %s (%s)", tostring(pName2), tostring(triggerReason)))
-                    if UI.Notify then UI.Notify("Anti-Hacker Chain", "Warped -> " .. tostring(pName2), 2.2) end
+                    AntiHacker.EndTick   = math.max(AntiHacker.EndTick, now + 20.0)
+                    if UI.Notify then UI.Notify("Portal Escape", "Bounced -> " .. tostring(pName2), 2.0) end
                 end
+            else
+                AntiHacker.JumpCounter += 1
+                local ang  = AntiHacker.JumpCounter * 2.39996
+                local base = AntiHacker.AnchorPos or hrp.Position
+                AntiHacker.AnchorPos = base + Vector3.new(math.cos(ang) * 900, 0, math.sin(ang) * 900)
             end
             return
         end
 
         if now < (AntiHacker.CooldownUntil or 0) then return end
 
-        local myPos = myHrp.Position
-        local suspect, sDist, sTool = AntiHacker.Identify30kSuspect(myPos)
-        local fxRecent = (now - (AntiHacker.LastFXTick or 0)) <= 1.5
-        local fxName   = fxRecent and AntiHacker.LastFXName or "DirectRemote"
-        local fxOrigin = (fxRecent and AntiHacker.LastFXPos) or myPos
+        local myPos = hrp.Position
+        local suspect, sDist = IdentifyBestSuspect(myPos)
+        if suspect then
+            local rec = GetSuspectRecord(suspect)
+            if rec then rec.PhantomScore = math.min((rec.PhantomScore or 0) + 2, 10) end
+            if not AntiHacker.GetThreatTag(suspect) then
+                SetSuspectTag(suspect, rec, "[PHANTOM]")
+            end
+        end
 
-        -- L2: Immediate Server Defense Burst
+        -- Open VFX purge window right away to stop mobile freeze
+        AntiHacker.VFXPurgeUntil = now + 6.0
+
+        -- L2: Immediate Server Defense Stack
         FireFrame0ServerDefenses()
 
-        -- L6: Pause Attack Aura, TP To Target & Auto Safe to preserve Suspicious Kill protection
+        -- L6: Pause AttackAura, TP, AutoSafe, SilentAim to protect Suspicious Kill check
         if State.AutoSafeActive then Core.StopAutoSafeSky(nil) end
         if Config.TPToTarget and UI.SetTPToTargetState then UI.SetTPToTargetState(false) end
         AntiHacker.SavedAuraState = Config.AttackAura
         Config.AttackAura         = false
-        if Core.StopAttackAura then Core.StopAttackAura() end
+        if Aura.Stop then Aura.Stop() end
+        if SilentAim.Clear then SilentAim.Clear() end
 
-        -- L3: Server Portal Dimension Escape
-        local jumped, pName, pVec = WarpToFarthestPortal(myPos, nil)
+        -- L3: Empty-Portal Dimension Escape
+        local pName, pVec = PickEmptiestPortal(myPos, nil)
+        local jumped      = pVec and InvokePortalEntrance(pName, pVec) or false
 
         AntiHacker.Active          = true
         AntiHacker.StartTick       = now
-        AntiHacker.EndTick         = now + 22.0
+        AntiHacker.EndTick         = now + 24.0
         AntiHacker.AnchorPos       = (jumped and pVec) or myPos
         AntiHacker.LastSuspectName = suspect and suspect.Name or "Unknown"
 
         Core.UpdateSilentNoclipState(true)
         Core.UpdateTPStabilizer(true)
 
-        -- L5: VFX Ghost Marker + Full Forensics Log
-        SpawnPhantomVFXMarker(fxOrigin, "PHANTOM HIT ORIGIN")
-
-        local sName = AntiHacker.LastSuspectName
         warn(string.format(
-            "[ANTI-HACKER] Trigger=%s | Suspect=%s (%dm) | Weapon=%s | VFX=%s | EscapePortal=%s",
-            tostring(triggerReason), sName, sDist, tostring(sTool), tostring(fxName), tostring(pName or "SkyOrbit")
+            "[ANTI-HACKER] Trigger=%s | Suspect=%s (%dm) | Escape=%s",
+            tostring(triggerReason), AntiHacker.LastSuspectName, sDist, tostring(pName or "SkyHold")
         ))
-
         if UI.Notify then
             UI.Notify(
                 "Anti-Hacker ACTIVE",
-                string.format("%s (%dm | %s) -> %s", sName, sDist, tostring(sTool), tostring(pName or "Sky Orbit")),
-                4.0
+                string.format("%s -> %s (Sky Hold)", AntiHacker.LastSuspectName, tostring(pName or "Static Sky")),
+                3.2
             )
         end
         if AntiHacker.UpdateStatusUI then AntiHacker.UpdateStatusUI() end
@@ -2915,12 +3131,16 @@ do
 
         if allowPostAction and State.IsLocalAlive then
             if Config.AntiHackerAutoHop and not Core.IsLocalPlayerInCombatUI() then
-                if UI.Notify then UI.Notify("Anti-Hacker Hop", "InCombat cleared — hopping to clean server!", 2.5) end
+                if UI.Notify then UI.Notify("Anti-Hacker Hop", "InCombat cleared — hopping cleanly!", 2.4) end
                 Core.ExecuteServerHop()
             else
-                local hrp = Core.GetRootPart(LocalPlayer)
-                local szPos = hrp and Core.GetNearestSafeZonePos(hrp.Position)
-                if hrp and szPos then
+                local szPos = PickEmptiestSafeZone()
+                local hrp   = Core.GetRootPart(LocalPlayer)
+                if szPos and hrp then
+                    if (hrp.Position - szPos).Magnitude > 1400 then
+                        local pn, pv = PickClosestPortalToPos(szPos)
+                        if pv then InvokePortalEntrance(pn, pv) end
+                    end
                     hrp.AssemblyLinearVelocity  = Vector3.zero
                     hrp.AssemblyAngularVelocity = Vector3.zero
                     hrp.CFrame = CFrame.new(szPos + Vector3.new(0, 6, 0)) * hrp.CFrame.Rotation
@@ -2932,7 +3152,81 @@ do
         if UI.UpdateAutoSafeStatusLabel then UI.UpdateAutoSafeStatusLabel() end
     end
 
-    -- L1: Called on every LocalPlayer Humanoid.HealthChanged
+    -- [TRAP MODE] 0.25s Tag & Escape against confirmed [RESET HACKER] once ForceField drops
+    local function TryTrapResetHacker(targetPlr, now)
+        if AntiHacker.TrapInProgress or (now - AntiHacker.TrapLastAttemptTick) < 4.0 then return end
+        local tChar = Core.GetCharacter(targetPlr)
+        local tHrp  = Core.GetRootPart(targetPlr)
+        if not tChar or not tHrp or not Core.IsPlayerAlive(targetPlr) then return end
+        if Core.IsPlayerAlliedOrTeammate(targetPlr) then return end
+        if tChar:FindFirstChildOfClass("ForceField") then return end
+        if targetPlr:GetAttribute("PvpDisabled") == true or tChar:GetAttribute("PvpDisabled") == true then return end
+        if Core.IsPositionInSafeZone(tHrp.Position) and not Core.HasServerCombatFlag(targetPlr) then return end
+
+        AntiHacker.TrapInProgress      = true
+        AntiHacker.TrapLastAttemptTick = now
+
+        task.spawn(function()
+            local ok = pcall(function()
+                if not State.RegisterAttack or not State.RegisterHit then
+                    Core.ResolveCombatNet()
+                end
+                local myHrp = Core.GetRootPart(LocalPlayer)
+                if not myHrp then return end
+
+                local pName, pVec = PickClosestPortalToPos(tHrp.Position)
+                if pVec and (myHrp.Position - tHrp.Position).Magnitude > 1200 then
+                    InvokePortalEntrance(pName, pVec)
+                    task.wait(0.12)
+                end
+
+                local t0 = os.clock()
+                Core.UpdateSilentNoclipState(true)
+                Core.UpdateTPStabilizer(true)
+
+                while State.Running and State.IsLocalAlive and (os.clock() - t0) < 0.28 do
+                    local curMyHrp = Core.GetRootPart(LocalPlayer)
+                    local curTHrp  = Core.GetRootPart(targetPlr)
+                    local curTChar = Core.GetCharacter(targetPlr)
+                    if not curMyHrp or not curTHrp or not curTChar or not Core.IsPlayerAlive(targetPlr) then break end
+                    if curTChar:FindFirstChildOfClass("ForceField") then break end
+
+                    curMyHrp.AssemblyLinearVelocity  = Vector3.zero
+                    curMyHrp.AssemblyAngularVelocity = Vector3.zero
+                    curMyHrp.CFrame = curTHrp.CFrame * CFrame.new(0, 0, 3.4)
+
+                    local hitPart = curTChar:FindFirstChild("Head") or curTChar:FindFirstChild("UpperTorso") or curTHrp
+                    if State.RegisterAttack then pcall(function() State.RegisterAttack:FireServer(0) end) end
+                    if State.RegisterHit then pcall(function() State.RegisterHit:FireServer(hitPart, { { curTChar, hitPart } }) end) end
+                    local lc = curMyHrp.Parent and curMyHrp.Parent:FindFirstChild("LeftClickRemote", true)
+                    if lc and lc:IsA("RemoteEvent") then
+                        local diff = hitPart.Position - curMyHrp.Position
+                        local dir  = (diff.Magnitude > 0.05) and diff.Unit or curMyHrp.CFrame.LookVector
+                        pcall(function() lc:FireServer(dir, 1, true) end)
+                    end
+                    task.wait(0.06)
+                end
+
+                local escMyHrp = Core.GetRootPart(LocalPlayer)
+                if escMyHrp then
+                    local epName, epVec = PickEmptiestPortal(escMyHrp.Position, pName)
+                    if epVec then InvokePortalEntrance(epName, epVec) end
+                    AntiHacker.Active          = true
+                    AntiHacker.StartTick       = os.clock()
+                    AntiHacker.EndTick         = os.clock() + 18.0
+                    AntiHacker.AnchorPos       = epVec or escMyHrp.Position
+                    AntiHacker.LastSuspectName = targetPlr.Name
+                    if UI.Notify then
+                        UI.Notify("Trap Tag Sent", "Tagged " .. targetPlr.Name .. " -> holding sky!", 2.5)
+                    end
+                end
+            end)
+            AntiHacker.TrapInProgress = false
+            if not ok and AntiHacker.UpdateStatusUI then AntiHacker.UpdateStatusUI() end
+        end)
+    end
+
+    -- [L1] Exact-Frame Damage Hook Handler
     function AntiHacker.OnLocalDamage(prevHp, newHp, maxHp, hrp)
         if not State.Running or not Config.AntiHackerMode or not State.IsLocalAlive or not hrp then return end
         local dmg = (prevHp or maxHp) - newHp
@@ -2941,7 +3235,6 @@ do
         local now = os.clock()
         if (now - (State.LastSpawnTick or 0)) < 1.8 then return end
 
-        -- Track burst damage over 0.35s window
         if (now - AntiHacker.BurstWindowTick) > 0.35 then
             AntiHacker.BurstWindowTick = now
             AntiHacker.BurstDamageSum  = dmg
@@ -2949,23 +3242,25 @@ do
             AntiHacker.BurstDamageSum += dmg
         end
 
-        local myPos = hrp.Position
+        local myPos         = hrp.Position
+        local hackerPresent = HasConfirmedHackerInServer()
+        local safeRadius    = hackerPresent and 260 or 550
 
-        -- Trigger (i): Lost > 3 HP with zero visible living hostiles within 230 studs
-        if dmg > 3 and not HasVisibleHostileWithin(myPos, 230) then
-            AntiHacker.TriggerCounter(myHrp or hrp, "PhantomHitNoNearby")
+        -- (i) Phantom hit: > 3 HP lost with nobody visible inside safeRadius
+        if dmg > 3 and not HasVisibleHostileWithin(myPos, safeRadius) then
+            AntiHacker.TriggerCounter(hrp, "PhantomHitNoNearby")
             return
         end
 
-        -- Trigger (ii): >= 22% MaxHP in 0.35s while an InCombat player sits > 1,500 studs away or frozen
+        -- (ii) Burst desync hit: >= 22% MaxHP in 0.35s while an InCombat player sits > 1,500 studs away or frozen
         if maxHp > 0 and (AntiHacker.BurstDamageSum / maxHp) >= 0.22 then
             for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
                 if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) and Core.HasServerCombatFlag(plr) then
                     local tHrp = Core.GetRootPart(plr)
                     if tHrp then
                         local d = (tHrp.Position - myPos).Magnitude
-                        if d > 1500 or (d > 300 and tHrp.AssemblyLinearVelocity.Magnitude < 1.0) then
-                            AntiHacker.TriggerCounter(hrp, "BurstDesync30k")
+                        if d > 1500 or (d > 400 and tHrp.AssemblyLinearVelocity.Magnitude < 1.0) then
+                            AntiHacker.TriggerCounter(hrp, "BurstDesyncHit")
                             return
                         end
                     end
@@ -2973,16 +3268,19 @@ do
             end
         end
 
-        -- Trigger (iii): Damage during a detected 1-frame > 300-stud jump by a hostile
-        if (now - AntiHacker.LastBlinkTick) <= 1.2 then
-            AntiHacker.TriggerCounter(hrp, "Blink1FrameHit")
-            return
+        -- (iii) Damage right after a detected [DEAD-TP] or [BLINK]
+        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+            local rec = AntiHacker.Suspects[plr.UserId]
+            if rec and ((now - (rec.DeadNearTick or 0)) <= 2.0 or (#rec.BlinkTimes >= 2 and (now - rec.BlinkTimes[#rec.BlinkTimes]) <= 2.0)) then
+                AntiHacker.TriggerCounter(hrp, rec.Tag or "DeadTPOrBlink")
+                return
+            end
         end
     end
 
-    -- L4: Physics Stepped altitude orbit + jitter (Y + 650..1100, R = 90..180)
+    -- [L4] Static High-Sky Anchor (Y + 1800, Zero Spinning, Near-Zero CPU)
     function AntiHacker.StepStepped(now)
-        if not AntiHacker.Active then return end
+        if not AntiHacker.Active or AntiHacker.TrapInProgress then return end
         local hrp = Core.GetRootPart(LocalPlayer)
         local hum = Core.GetHumanoid(LocalPlayer)
         if not State.IsLocalAlive or not hrp or not hum or hum.Health <= 0.5 then
@@ -2996,63 +3294,115 @@ do
         Core.UpdateTPStabilizer(true)
 
         local base = AntiHacker.AnchorPos or hrp.Position
-        local altY = 875 + (math.sin(now * 2.4) * 220) -- Smoothly sweeps Y + 655 .. Y + 1095
-        local rad  = 135 + (math.sin(now * 3.9) * 45)  -- Smoothly sweeps 90 .. 180 stud radius
-        local ang  = now * 13.5
-        local pos  = Vector3.new(base.X + math.cos(ang) * rad, base.Y + altY, base.Z + math.sin(ang) * rad)
-
+        local hold = Vector3.new(base.X, base.Y + 1800, base.Z)
         hrp.AssemblyLinearVelocity  = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
-        hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation
+        hrp.CFrame = CFrame.new(hold) * hrp.CFrame.Rotation
     end
 
-    -- Heartbeat monitor: detects 1-frame > 300-stud hostile blinks + clears Ghost marker + polls InCombat exit
+    -- Lightweight 4Hz Monitor (Dead-TP, Non-Portal Blinks, Ken Re-Arm, Pre-Combat Hop, Clean Exit)
     function AntiHacker.StepHeartbeat(now)
-        if AntiHacker.GhostExpireTick > 0 and now >= AntiHacker.GhostExpireTick then
-            ClearGhostMarker()
-        end
-
-        if Config.AntiHackerMode and State.IsLocalAlive then
+        if Config.AntiHackerMode and State.IsLocalAlive and (now - AntiHacker.LastSample4HzTick) >= 0.25 then
+            AntiHacker.LastSample4HzTick = now
             local myHrp = Core.GetRootPart(LocalPlayer)
             local myPos = myHrp and myHrp.Position
-            for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-                if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
-                    local tHrp = Core.GetRootPart(plr)
-                    if tHrp then
-                        local curP  = tHrp.Position
-                        local prevP = AntiHacker.TrackedPosMap[plr.UserId]
-                        if prevP and myPos then
+
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and not Core.IsPlayerAlliedOrTeammate(plr) then
+                    local rec = GetSuspectRecord(plr)
+                    local ch  = Core.GetCharacter(plr)
+                    local hrp = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+                    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+                    if rec and hrp and hum then
+                        local curP  = hrp.Position
+                        local prevP = rec.LastPos
+                        local dToMe = myPos and (curP - myPos).Magnitude or math.huge
+
+                        -- [DEAD-TP]: Dead body jumping or moving near us
+                        if hum.Health <= 0.5 then
+                            if dToMe <= 140 and prevP then
+                                local moveDead = (curP - prevP).Magnitude
+                                if moveDead > 40 or (myPos and (prevP - myPos).Magnitude > 220) then
+                                    rec.DeadNearTick = now
+                                    SetSuspectTag(plr, rec, "[DEAD-TP]")
+                                end
+                            end
+                        elseif prevP then
+                            -- [BLINK]: 2+ non-portal > 500-stud jumps in 4s
                             local jump = (curP - prevP).Magnitude
-                            if jump > 300 and ((curP - myPos).Magnitude <= 140 or (prevP - myPos).Magnitude <= 140) then
-                                AntiHacker.LastBlinkTick = now
-                                AntiHacker.LastBlinkPlr  = plr
+                            if jump > 500 and not IsNearAnyPortal(curP) and not IsNearAnyPortal(prevP) then
+                                PruneOldTimes(rec.BlinkTimes, now, 4.0)
+                                table.insert(rec.BlinkTimes, now)
+                                if #rec.BlinkTimes >= 2 then
+                                    SetSuspectTag(plr, rec, "[BLINK]")
+                                end
                             end
                         end
+
+                        rec.LastPos = curP
                         AntiHacker.TrackedPosMap[plr.UserId] = curP
                     end
                 end
             end
         end
 
-        if AntiHacker.Active then
+        -- Re-arm Ken Haki every 0.9s while actively surviving if dodges remain
+        if AntiHacker.Active and State.IsLocalAlive and (now - AntiHacker.LastKenRefreshTick) >= 0.9 then
+            AntiHacker.LastKenRefreshTick = now
+            local myChar  = Core.GetCharacter(LocalPlayer)
+            local dLeft   = tonumber(LocalPlayer:GetAttribute("KenDodgesLeft")) or tonumber(myChar and myChar:GetAttribute("KenDodgesLeft")) or 1
+            local isKenOn = Core.IsPlayerKenActive(LocalPlayer)
+            if not isKenOn and dLeft > 0 and State.CommE then
+                task.spawn(function()
+                    pcall(function() State.CommE:FireServer("Ken", true) end)
+                end)
+            end
+        end
+
+        -- Pre-combat hop in SURVIVE mode when confirmed [RESET HACKER] / [DEAD-TP] is in server
+        if Config.AntiHackerMode and Config.AntiHackerAutoHop and not Config.AntiHackerTrapMode
+            and not AntiHacker.Active and (now - AntiHacker.LastPreHopCheckTick) >= 1.0
+        then
+            AntiHacker.LastPreHopCheckTick = now
+            if not Core.IsLocalPlayerInCombatUI() then
+                local hPlr, hTag = HasConfirmedHackerInServer()
+                if hPlr and (hTag == "[RESET HACKER]" or hTag == "[DEAD-TP]") then
+                    if UI.Notify then UI.Notify("Pre-Combat Dodge", hPlr.Name .. " " .. hTag .. " — hopping!", 2.2) end
+                    Core.ExecuteServerHop()
+                end
+            end
+        end
+
+        -- Optional TRAP Mode check for confirmed [RESET HACKER]
+        if Config.AntiHackerMode and Config.AntiHackerTrapMode and State.IsLocalAlive and not AntiHacker.TrapInProgress then
+            local hPlr, hTag = HasConfirmedHackerInServer()
+            if hPlr and hTag == "[RESET HACKER]" then
+                TryTrapResetHacker(hPlr, now)
+            end
+        end
+
+        -- [L6] Combat exit poll (every 0.25s)
+        if AntiHacker.Active and not AntiHacker.TrapInProgress and (now - AntiHacker.LastCombatPollTick) >= 0.25 then
+            AntiHacker.LastCombatPollTick = now
             local elapsed     = now - (AntiHacker.StartTick or now)
             local outOfCombat = not Core.IsLocalPlayerInCombatUI()
-            if (now >= AntiHacker.EndTick) or (outOfCombat and elapsed >= 3.5) then
+            if (now >= AntiHacker.EndTick) or (outOfCombat and elapsed >= 2.5) then
                 AntiHacker.StopDefense(true)
             end
         end
     end
 
     getgenv().__BFAntiHackerStop = function()
-        ClearGhostMarker()
+        AntiHacker.TrapInProgress = false
         AntiHacker.StopDefense(false)
         table.clear(AntiHacker.TrackedPosMap)
+        table.clear(AntiHacker.Suspects)
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 7A END: 6-LAYER ANTI-HACKER COUNTER ENGINE] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 7A END: ANTI-HACKER v2] <<<<<<<<<<<<<<<<<<<<
 
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 7B START: /e newgui RADAR, FIXED AUTO SAFE & ANTI-HACKER CARD] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 7B START: /e newgui RADAR, FIXED AUTO SAFE & ANTI-HACKER v2 CARD] >>>>>>>>>>>>>>>>>>>>
 do
     local ScreenGui = UI.ScreenGui
 
@@ -3221,7 +3571,7 @@ do
     LocatorWindow.Name                   = "ServerPvpLocatorWindow"
     LocatorWindow.AnchorPoint            = Vector2.new(0.5, 0.5)
     LocatorWindow.Position               = UDim2.fromScale(0.68, 0.54)
-    LocatorWindow.Size                   = UDim2.fromOffset(262, 210)
+    LocatorWindow.Size                   = UDim2.fromOffset(262, 214)
     LocatorWindow.BackgroundColor3       = Theme.WindowBg
     LocatorWindow.BackgroundTransparency = 0.08
     LocatorWindow.ClipsDescendants       = true
@@ -3239,7 +3589,7 @@ do
             local h = math.clamp(math.floor(vp.Y * 0.66), 186, 226)
             LocatorWindow.Size = UDim2.fromOffset(w, h)
         else
-            LocatorWindow.Size = UDim2.fromOffset(322, 358)
+            LocatorWindow.Size = UDim2.fromOffset(322, 362)
         end
 
         local sz    = LocatorWindow.Size
@@ -3300,7 +3650,7 @@ do
     LocHeaderSub.Size                   = UDim2.new(1, -88, 0, 13)
     LocHeaderSub.BackgroundTransparency = 1
     LocHeaderSub.Font                   = Enum.Font.Gotham
-    LocHeaderSub.Text                   = "Auto Safe + Anti-Hacker"
+    LocHeaderSub.Text                   = "Auto Safe + Anti-Hacker v2"
     LocHeaderSub.TextColor3             = Theme.SuccessGreen
     LocHeaderSub.TextSize               = 9
     LocHeaderSub.TextXAlignment         = Enum.TextXAlignment.Left
@@ -3364,7 +3714,7 @@ do
     mLayout.Padding   = UDim.new(0, 6)
     mLayout.Parent    = MasterScroll
 
-    -- SECTION A: Server-Wide PvP Player List (No 2500m Cap + [30K SUSPECT] Tag)
+    -- SECTION A: Server-Wide PvP Player List (Flags Real Exploit Behavior Only)
     local LocStatusStrip = Instance.new("TextLabel")
     LocStatusStrip.LayoutOrder            = 1
     LocStatusStrip.Size                   = UDim2.new(1, 0, 0, 14)
@@ -3597,11 +3947,11 @@ do
     HPBarTouchOverlay.ZIndex                 = 45
     HPBarTouchOverlay.Parent                 = HPBarContainer
 
-    -- SECTION C: Glowing-Shield Anti-Hacker Card
+    -- SECTION C: Glowing-Shield Anti-Hacker v2 Card (SURVIVE/TRAP | HOP | LAG)
     local AntiHackerCard = Instance.new("Frame")
     AntiHackerCard.Name                   = "AntiHackerPanel"
     AntiHackerCard.LayoutOrder            = 4
-    AntiHackerCard.Size                   = UDim2.new(1, 0, 0, 96)
+    AntiHackerCard.Size                   = UDim2.new(1, 0, 0, 100)
     AntiHackerCard.BackgroundColor3       = Color3.fromRGB(24, 22, 32)
     AntiHackerCard.BackgroundTransparency = 0.10
     AntiHackerCard.ZIndex                 = 36
@@ -3628,10 +3978,10 @@ do
 
     local AHTitle = Instance.new("TextLabel")
     AHTitle.Position               = UDim2.new(0, 27, 0, 7)
-    AHTitle.Size                   = UDim2.new(1, -110, 0, 15)
+    AHTitle.Size                   = UDim2.new(1, -118, 0, 15)
     AHTitle.BackgroundTransparency = 1
     AHTitle.Font                   = Enum.Font.GothamBold
-    AHTitle.Text                   = "Anti-Hacker Shield"
+    AHTitle.Text                   = "Anti-Hacker"
     AHTitle.TextColor3             = Theme.TextPrimary
     AHTitle.TextSize               = 11
     AHTitle.TextXAlignment         = Enum.TextXAlignment.Left
@@ -3639,11 +3989,11 @@ do
     AHTitle.Parent                 = AntiHackerCard
 
     local AHStateLbl = Instance.new("TextLabel")
-    AHStateLbl.Position               = UDim2.new(0, 9, 0, 26)
-    AHStateLbl.Size                   = UDim2.new(1, -18, 0, 24)
+    AHStateLbl.Position               = UDim2.new(0, 9, 0, 28)
+    AHStateLbl.Size                   = UDim2.new(1, -18, 0, 26)
     AHStateLbl.BackgroundTransparency = 1
     AHStateLbl.Font                   = Enum.Font.GothamMedium
-    AHStateLbl.Text                   = "OFF · 30k Desync & INF-Range Counter"
+    AHStateLbl.Text                   = "OFF · Empty-Portal Escape & Lag Shield"
     AHStateLbl.TextColor3             = Theme.TextSecondary
     AHStateLbl.TextSize               = 9
     AHStateLbl.TextWrapped            = true
@@ -3668,52 +4018,60 @@ do
     ahtc.CornerRadius = UDim.new(0, 6)
     ahtc.Parent       = AHToggleBtn
 
-    local AHAutoHopBtn = Instance.new("TextButton")
-    AHAutoHopBtn.Position         = UDim2.new(0, 9, 1, -30)
-    AHAutoHopBtn.Size             = UDim2.new(0.5, -13, 0, 22)
-    AHAutoHopBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
-    AHAutoHopBtn.AutoButtonColor  = false
-    AHAutoHopBtn.Font             = Enum.Font.GothamBold
-    AHAutoHopBtn.Text             = "AUTO HOP: OFF"
-    AHAutoHopBtn.TextColor3       = Theme.TextSecondary
-    AHAutoHopBtn.TextSize         = 9
-    AHAutoHopBtn.ZIndex           = 38
-    AHAutoHopBtn.Parent           = AntiHackerCard
+    local AHPillRow = Instance.new("Frame")
+    AHPillRow.Position               = UDim2.new(0, 9, 1, -30)
+    AHPillRow.Size                   = UDim2.new(1, -18, 0, 22)
+    AHPillRow.BackgroundTransparency = 1
+    AHPillRow.ZIndex                 = 37
+    AHPillRow.Parent                 = AntiHackerCard
 
-    local ahac = Instance.new("UICorner")
-    ahac.CornerRadius = UDim.new(0, 6)
-    ahac.Parent       = AHAutoHopBtn
+    local AHPillLayout = Instance.new("UIListLayout")
+    AHPillLayout.FillDirection = Enum.FillDirection.Horizontal
+    AHPillLayout.SortOrder     = Enum.SortOrder.LayoutOrder
+    AHPillLayout.Padding       = UDim.new(0, 4)
+    AHPillLayout.Parent        = AHPillRow
 
-    local AHGhostEspBtn = Instance.new("TextButton")
-    AHGhostEspBtn.Position         = UDim2.new(0.5, 4, 1, -30)
-    AHGhostEspBtn.Size             = UDim2.new(0.5, -13, 0, 22)
-    AHGhostEspBtn.BackgroundColor3 = Color3.fromRGB(24, 52, 74)
-    AHGhostEspBtn.AutoButtonColor  = false
-    AHGhostEspBtn.Font             = Enum.Font.GothamBold
-    AHGhostEspBtn.Text             = "GHOST ESP: ON"
-    AHGhostEspBtn.TextColor3       = Theme.AccentCyan
-    AHGhostEspBtn.TextSize         = 9
-    AHGhostEspBtn.ZIndex           = 38
-    AHGhostEspBtn.Parent           = AntiHackerCard
+    local function MakeAHPill(order, text)
+        local b = Instance.new("TextButton")
+        b.LayoutOrder      = order
+        b.Size             = UDim2.new(0.333, -3, 1, 0)
+        b.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
+        b.AutoButtonColor  = false
+        b.Font             = Enum.Font.GothamBold
+        b.Text             = text
+        b.TextColor3       = Theme.TextSecondary
+        b.TextSize         = 8
+        b.ZIndex           = 38
+        b.Parent           = AHPillRow
 
-    local ahgc = Instance.new("UICorner")
-    ahgc.CornerRadius = UDim.new(0, 6)
-    ahgc.Parent       = AHGhostEspBtn
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 6)
+        c.Parent       = b
+        return b
+    end
+
+    local AHModeBtn     = MakeAHPill(1, "SURVIVE")
+    local AHAutoHopBtn  = MakeAHPill(2, "HOP: OFF")
+    local AHLagBtn      = MakeAHPill(3, "LAG: ON")
 
     local lastReadyCandidateCount = 0
-    local ahPulseTween = nil
+    local ahPulseTween            = nil
 
     function AntiHacker.UpdateStatusUI()
         local armed  = (Config.AntiHackerMode == true)
         local saving = (AntiHacker.Active == true)
 
-        AHAutoHopBtn.Text             = Config.AntiHackerAutoHop and "AUTO HOP: ON" or "AUTO HOP: OFF"
+        AHModeBtn.Text             = Config.AntiHackerTrapMode and "TRAP" or "SURVIVE"
+        AHModeBtn.TextColor3       = Config.AntiHackerTrapMode and Theme.CrimsonAlert or Theme.SuccessGreen
+        AHModeBtn.BackgroundColor3 = Config.AntiHackerTrapMode and Color3.fromRGB(64, 24, 30) or Color3.fromRGB(22, 50, 34)
+
+        AHAutoHopBtn.Text             = Config.AntiHackerAutoHop and "HOP: ON" or "HOP: OFF"
         AHAutoHopBtn.TextColor3       = Config.AntiHackerAutoHop and Theme.WarningAmber or Theme.TextSecondary
         AHAutoHopBtn.BackgroundColor3 = Config.AntiHackerAutoHop and Color3.fromRGB(64, 52, 22) or Color3.fromRGB(36, 40, 52)
 
-        AHGhostEspBtn.Text             = Config.AntiHackerVFXMarker and "GHOST ESP: ON" or "GHOST ESP: OFF"
-        AHGhostEspBtn.TextColor3       = Config.AntiHackerVFXMarker and Theme.AccentCyan or Theme.TextSecondary
-        AHGhostEspBtn.BackgroundColor3 = Config.AntiHackerVFXMarker and Color3.fromRGB(24, 52, 74) or Color3.fromRGB(36, 40, 52)
+        AHLagBtn.Text             = Config.AntiHackerLagShield and "LAG: ON" or "LAG: OFF"
+        AHLagBtn.TextColor3       = Config.AntiHackerLagShield and Theme.AccentCyan or Theme.TextSecondary
+        AHLagBtn.BackgroundColor3 = Config.AntiHackerLagShield and Color3.fromRGB(24, 52, 74) or Color3.fromRGB(36, 40, 52)
 
         if saving then
             AHToggleBtn.BackgroundColor3 = Theme.CrimsonAlert
@@ -3721,7 +4079,7 @@ do
             AntiHackerStroke.Color       = Theme.CrimsonAlert
             AHShieldIcon.ImageColor3     = Theme.WarningAmber
             local left = math.max(0, (AntiHacker.EndTick or 0) - os.clock())
-            AHStateLbl.Text       = string.format("ACTIVE · Evading %s (%.1fs)", AntiHacker.LastSuspectName ~= "" and AntiHacker.LastSuspectName or "30k", left)
+            AHStateLbl.Text       = string.format("ACTIVE · Safe Hold vs %s (%.1fs)", AntiHacker.LastSuspectName ~= "" and AntiHacker.LastSuspectName or "Exploit", left)
             AHStateLbl.TextColor3 = Theme.WarningAmber
 
             if not ahPulseTween then
@@ -3742,16 +4100,29 @@ do
                 AHToggleBtn.TextColor3       = Color3.fromRGB(255, 240, 244)
                 AntiHackerStroke.Color       = Theme.AccentCyan
                 AHShieldIcon.ImageColor3     = Theme.AccentCyan
-                AHStateLbl.Text              = "ARMED · Watching 30k Desync & Blink Hits"
+                AHStateLbl.Text              = Config.AntiHackerTrapMode
+                    and "ARMED · TRAP waits for FF drop on resetters"
+                    or "ARMED · Empty-portal escape + static sky"
                 AHStateLbl.TextColor3        = Theme.AccentCyan
             else
                 AHToggleBtn.BackgroundColor3 = Color3.fromRGB(56, 62, 78)
                 AHToggleBtn.TextColor3       = Color3.fromRGB(235, 238, 246)
                 AntiHackerStroke.Color       = Theme.CardStroke
                 AHShieldIcon.ImageColor3     = Theme.TextMuted
-                AHStateLbl.Text              = "OFF · 30k Desync & INF-Range Counter"
+                AHStateLbl.Text              = "OFF · Empty-Portal Escape & Lag Shield"
                 AHStateLbl.TextColor3        = Theme.TextSecondary
             end
+        end
+    end
+
+    local origAHStop = getgenv().__BFAntiHackerStop
+    getgenv().__BFAntiHackerStop = function()
+        if ahPulseTween then
+            pcall(function() ahPulseTween:Cancel() end)
+            ahPulseTween = nil
+        end
+        if type(origAHStop) == "function" then
+            pcall(origAHStop)
         end
     end
 
@@ -3763,8 +4134,18 @@ do
         AntiHacker.UpdateStatusUI()
         UI.UpdateAutoSafeStatusLabel()
         UI.Notify(
-            "Anti-Hacker Shield",
-            Config.AntiHackerMode and "ARMED: 6-Layer 30k & Desync defense active!" or "Disabled.",
+            "Anti-Hacker v2",
+            Config.AntiHackerMode and "ARMED: Real exploit detection & sky escape ready!" or "Disabled.",
+            2.2
+        )
+    end))
+
+    Core.TrackConn(AHModeBtn.MouseButton1Click:Connect(function()
+        Config.AntiHackerTrapMode = not Config.AntiHackerTrapMode
+        AntiHacker.UpdateStatusUI()
+        UI.Notify(
+            "Anti-Hacker Mode",
+            Config.AntiHackerTrapMode and "TRAP: Tags confirmed reset hackers after FF drops!" or "SURVIVE: Pre-hop & empty-portal escape only.",
             2.2
         )
     end))
@@ -3774,8 +4155,8 @@ do
         AntiHacker.UpdateStatusUI()
     end))
 
-    Core.TrackConn(AHGhostEspBtn.MouseButton1Click:Connect(function()
-        Config.AntiHackerVFXMarker = not Config.AntiHackerVFXMarker
+    Core.TrackConn(AHLagBtn.MouseButton1Click:Connect(function()
+        Config.AntiHackerLagShield = not Config.AntiHackerLagShield
         AntiHacker.UpdateStatusUI()
     end))
 
@@ -3822,22 +4203,21 @@ do
             AutoSafeStateLbl.TextColor3        = Theme.TextSecondary
         end
 
-        -- Right-side minimized pill priority: ANTI-HACKER > SKY SAFE > Ready Count
         if AntiHacker.Active then
-            SideBoxCountLbl.Text       = "ANTI-HACKER: ACTIVE"
-            SideBoxCountLbl.TextColor3 = Theme.CrimsonAlert
-            SideBoxStroke.Color        = Theme.CrimsonAlert
+            SideBoxCountLbl.Text        = "ANTI-HACKER: ACTIVE"
+            SideBoxCountLbl.TextColor3  = Theme.CrimsonAlert
+            SideBoxStroke.Color         = Theme.CrimsonAlert
             SideBoxDot.BackgroundColor3 = Theme.CrimsonAlert
         elseif State.AutoSafeActive then
             local left = math.max(0, (State.AutoSafeEndTick or 0) - os.clock())
-            SideBoxCountLbl.Text       = string.format("SKY SAFE: %.1fs", left)
-            SideBoxCountLbl.TextColor3 = Theme.WarningAmber
-            SideBoxStroke.Color        = Theme.WarningAmber
+            SideBoxCountLbl.Text        = string.format("SKY SAFE: %.1fs", left)
+            SideBoxCountLbl.TextColor3  = Theme.WarningAmber
+            SideBoxStroke.Color         = Theme.WarningAmber
             SideBoxDot.BackgroundColor3 = Theme.WarningAmber
         else
-            SideBoxCountLbl.Text       = tostring(lastReadyCandidateCount) .. " Ready Out SafeZone"
-            SideBoxCountLbl.TextColor3 = Theme.SuccessGreen
-            SideBoxStroke.Color        = Theme.VisualGreen
+            SideBoxCountLbl.Text        = tostring(lastReadyCandidateCount) .. " Ready Out SafeZone"
+            SideBoxCountLbl.TextColor3  = Theme.SuccessGreen
+            SideBoxStroke.Color         = Theme.VisualGreen
             SideBoxDot.BackgroundColor3 = Theme.VisualGreen
         end
     end
@@ -3985,19 +4365,19 @@ do
         for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
             if plr and plr.Parent == Players and Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
                 local pvpState         = Core.GetPlayerPvpState(plr)
+                local threatTag        = AntiHacker.GetThreatTag and AntiHacker.GetThreatTag(plr) or nil
                 local isSelectedManual = (State.ManualSelectedTarget == plr)
-                if pvpState == "Ready Pvp" or pvpState == "InCombat" or isSelectedManual then
+                if pvpState == "Ready Pvp" or pvpState == "InCombat" or isSelectedManual or threatTag ~= nil then
                     local tHrp = Core.GetRootPart(plr)
                     local tHum = Core.GetHumanoid(plr)
                     if tHrp and tHum then
                         local dist = myHrp and math.floor((myHrp.Position - tHrp.Position).Magnitude) or 0
-                        local is30kSuspect = (dist > 5000 and (pvpState == "InCombat" or Core.HasServerCombatFlag(plr)))
                         table.insert(activeCandidates, {
                             Player    = plr,
                             Distance  = dist,
                             Health    = math.clamp(math.floor((tHum.Health / math.max(tHum.MaxHealth, 1)) * 100), 0, 100),
                             PvpState  = pvpState,
-                            Suspect30k = is30kSuspect
+                            ThreatTag = threatTag
                         })
                     end
                 end
@@ -4007,7 +4387,7 @@ do
         table.sort(activeCandidates, function(a, b)
             if a.Player == State.ManualSelectedTarget then return true end
             if b.Player == State.ManualSelectedTarget then return false end
-            if a.Suspect30k ~= b.Suspect30k then return a.Suspect30k end
+            if (a.ThreatTag ~= nil) ~= (b.ThreatTag ~= nil) then return a.ThreatTag ~= nil end
             return a.Distance < b.Distance
         end)
 
@@ -4049,13 +4429,14 @@ do
         for idx, info in ipairs(activeCandidates) do
             local plr      = info.Player
             local isLocked = (State.ManualSelectedTarget == plr)
+            local isThreat = (info.ThreatTag ~= nil)
 
             local row = Instance.new("Frame")
             row.Name                   = plr.Name .. "_Row"
             row.LayoutOrder            = idx
             row.Size                   = UDim2.new(1, 0, 0, 42)
             row.BackgroundColor3       = isLocked and Color3.fromRGB(24, 48, 38)
-                or (info.Suspect30k and Color3.fromRGB(48, 20, 26) or Theme.CardBg)
+                or (isThreat and Color3.fromRGB(48, 20, 26) or Theme.CardBg)
             row.BackgroundTransparency = 0.14
             row.ZIndex                 = 37
             row.Parent                 = PlayersHolder
@@ -4065,8 +4446,8 @@ do
             rc.Parent       = row
 
             local rs = Instance.new("UIStroke")
-            rs.Color     = isLocked and Theme.VisualGreen or (info.Suspect30k and Theme.CrimsonAlert or Theme.CardStroke)
-            rs.Thickness = info.Suspect30k and 1.25 or 1
+            rs.Color     = isLocked and Theme.VisualGreen or (isThreat and Theme.CrimsonAlert or Theme.CardStroke)
+            rs.Thickness = isThreat and 1.25 or 1
             rs.Parent    = row
 
             local nameText = Instance.new("TextLabel")
@@ -4075,7 +4456,7 @@ do
             nameText.BackgroundTransparency = 1
             nameText.Font                   = Enum.Font.GothamBold
             nameText.Text                   = plr.Name .. " [" .. tostring(info.Distance) .. "m]"
-            nameText.TextColor3             = info.Suspect30k and Color3.fromRGB(255, 110, 120) or Theme.TextPrimary
+            nameText.TextColor3             = isThreat and Color3.fromRGB(255, 110, 120) or Theme.TextPrimary
             nameText.TextSize               = 10
             nameText.TextTruncate           = Enum.TextTruncate.AtEnd
             nameText.TextXAlignment         = Enum.TextXAlignment.Left
@@ -4087,10 +4468,10 @@ do
             metaText.Size                   = UDim2.new(1, -76, 0, 14)
             metaText.BackgroundTransparency = 1
             metaText.Font                   = Enum.Font.GothamBold
-            metaText.Text                   = info.Suspect30k
-                and ("HP: " .. tostring(info.Health) .. "% | [30K SUSPECT]")
+            metaText.Text                   = isThreat
+                and ("HP: " .. tostring(info.Health) .. "% | " .. info.ThreatTag)
                 or ("HP: " .. tostring(info.Health) .. "% | " .. tostring(info.PvpState))
-            metaText.TextColor3             = info.Suspect30k and Theme.CrimsonAlert
+            metaText.TextColor3             = isThreat and Theme.CrimsonAlert
                 or ((info.PvpState == "InCombat") and Theme.WarningAmber or Theme.SuccessGreen)
             metaText.TextSize               = 9
             metaText.TextXAlignment         = Enum.TextXAlignment.Left
@@ -4154,7 +4535,7 @@ do
             UI.UpdateAutoSafeStatusLabel()
             AntiHacker.UpdateStatusUI()
             UI.RefreshPlayerLocatorList()
-            UI.Notify("Access Granted", "PvP Radar, Auto Safe & Anti-Hacker Unlocked!", 2.2)
+            UI.Notify("Access Granted", "PvP Radar, Auto Safe & Anti-Hacker v2 Unlocked!", 2.2)
         else
             PassInputBox.Text            = ""
             PassInputBox.PlaceholderText = "Wrong password! Try again"
@@ -4185,9 +4566,7 @@ do
     UI.UpdateAutoSafeStatusLabel()
     AntiHacker.UpdateStatusUI()
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 7B END: /e newgui RADAR, FIXED AUTO SAFE & ANTI-HACKER CARD] <<<<<<<<<<<<<<<<<<<<
-
-
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 7B END: /e newgui RADAR, FIXED AUTO SAFE & ANTI-HACKER v2 CARD] <<<<<<<<<<<<<<<<<<<<
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 8 START: 6-TAB GLASS WINDOW, CLOSE/RESUME MODAL & CLEAN /cmds] >>>>>>>>>>>>>>>>>>>>
 do
     local ScreenGui        = UI.ScreenGui
