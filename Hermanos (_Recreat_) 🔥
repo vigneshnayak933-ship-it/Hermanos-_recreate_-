@@ -2554,708 +2554,268 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 6 END: GLASS OVERLAYS, QUICK HUD & V-TOGGLE] <<<<<<<<<<<<<<<<<<<<
--- >>>>>>>>>>>>>>>>>>>> [SECTION 7A START: HEAVY 6-GATE DETECTOR + NPC / INSTINCT + SAFEZONE DRAG] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 7A START: ENHANCED AUTO SAFE SKY ESCALATOR] >>>>>>>>>>>>>>>>>>>>
 do
-    local GLIDE_SPEED           = 295
-    local NPC_MAX_REACH         = 950
-    local HOSTILE_CLEAR_RADIUS  = 480
-    local HOSTILE_MEMORY_SEC    = 3.5
-    local DOT_MEMORY_SEC        = 8.0
-    local PHANTOM_WINDOW_SEC    = 2.8
-    local PHANTOM_MIN_TICKS     = 2
-    local PHANTOM_MIN_GAP_SEC   = 0.08
-    local KEN_FORCE_INTERVAL    = 0.45
+    local SCAN_INTERVAL         = 0.10   -- 10Hz chaser check while in Auto Safe
+    local CLIMB_COOLDOWN        = 0.45   -- Min gap between consecutive escalations
+    local CLIMB_STEP_Y          = 420    -- Extra height gained per chaser escalation
+    local MAX_SKY_Y             = 12000  -- Upper ceiling before horizontal evade
+    local HORIZONTAL_WARN_DIST  = 260    -- Horizontal radius to watch for chasers
+    local FAST_CLIMB_WARN_DIST  = 300    -- Wider radius if chaser is flying/boosting up
+    local HEIGHT_TRIGGER_GAP    = 190    -- Escalate when chaser is within 190 studs of our height
+    local FAST_CLIMB_GAP        = 275    -- Escalate earlier when chaser assembly Y vel > 35
+    local DIRECT_3D_DANGER      = 230    -- Escalate if chaser enters 230 studs in 3D space
+    local SIDESTEP_DIST         = 75     -- Horizontal sidestep if chaser is right above our head
 
-    AntiHacker.Active              = false
-    AntiHacker.Mode                = "IDLE"   -- "IDLE" | "NPC" | "SAFEZONE"
-    AntiHacker.TargetNPC           = nil
-    AntiHacker.SafeZonePos         = nil
-    AntiHacker.SafeZoneArrived     = false
-    AntiHacker.StartTick           = 0
-    AntiHacker.EndTick             = 0
-    AntiHacker.CooldownUntil       = 0
-    AntiHacker.SavedAuraState      = false
-    AntiHacker.LastStepTick        = os.clock()
-    AntiHacker.LastKenForceTick    = 0
-    AntiHacker.LastHostileNearTick = 0
-    AntiHacker.LastSample4HzTick   = 0
-    AntiHacker.LastCombatPollTick  = 0
-    AntiHacker.PhantomWindowTick   = 0
-    AntiHacker.PhantomLastHitTick  = 0
-    AntiHacker.PhantomHitCount     = 0
-    AntiHacker.PhantomDmgSum       = 0
-    AntiHacker.TrackedPosMap       = {}
-    AntiHacker.Suspects            = {}
-
-    local HookedChars = setmetatable({}, { __mode = "k" })
-    local HookedPlrs  = setmetatable({}, { __mode = "k" })
-
-    local FloorRayParams = RaycastParams.new()
-    FloorRayParams.FilterType  = Enum.RaycastFilterType.Exclude
-    FloorRayParams.IgnoreWater = true
-
-    local DOT_KEYWORDS = {
-        "fire", "flame", "burn", "venom", "poison", "acid", "magma", "bleed", "lava", "toxic"
+    local SkyEscalator = {
+        ClimbLevel     = 0,
+        LastScanTick   = 0,
+        LastClimbTick  = 0,
+        LastChaserName = ""
     }
 
-    local INF_WEAPON_HINTS = {
-        "electric claw", "e-claw", "dragonheart", "gravity", "buddy", "t-rex", "buddha", "control"
-    }
-
-    local function GetSuspectRecord(plr)
-        if not plr or plr == LocalPlayer or Core.IsMobTarget(plr) then return nil end
-        local uid = plr.UserId
-        local rec = AntiHacker.Suspects[uid]
-        if not rec then
-            rec = {
-                DeathTimes    = {},
-                LastSpawnTick = 0,
-                DeadSinceTick = 0,
-                DeadStartPos  = nil,
-                DeadNearTick  = 0,
-                SuspectUntil  = 0
-            }
-            AntiHacker.Suspects[uid] = rec
-        end
-        return rec
-    end
-
-    local function PruneTimes(list, now, maxAge)
-        for i = #list, 1, -1 do
-            if (now - list[i]) > maxAge then
-                table.remove(list, i)
-            end
-        end
-    end
-
-    local function MarkSuspectGlow(plr, duration)
-        if not plr or plr == LocalPlayer or Core.IsMobTarget(plr) then return end
-        if Core.IsPlayerAlliedOrTeammate(plr) then return end
-        local rec = GetSuspectRecord(plr)
-        if not rec then return end
-        local exp = os.clock() + (duration or 45.0)
-        if exp > (rec.SuspectUntil or 0) then
-            rec.SuspectUntil = exp
-        end
-    end
-
-    function AntiHacker.IsSuspect(plr)
-        if not plr or Core.IsMobTarget(plr) then return false end
-        local rec = AntiHacker.Suspects[plr.UserId]
-        if not rec then return false end
-        return os.clock() < (rec.SuspectUntil or 0)
-    end
-
-    local function HasSuspectedWeapon(char)
-        if not char then return false end
-        local tool = char:FindFirstChildOfClass("Tool")
-        if not tool then
-            return char:GetAttribute("Transformed") == true
-        end
-        local low = string.lower(tool.Name or "")
-        for i = 1, #INF_WEAPON_HINTS do
-            if string.find(low, INF_WEAPON_HINTS[i], 1, true) ~= nil then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function AttachSuspectMonitors(plr)
-        if not plr or plr == LocalPlayer or Core.IsMobTarget(plr) then return end
-        local rec = GetSuspectRecord(plr)
-
-        local function HookChar(char)
-            if not char or HookedChars[char] then return end
-            HookedChars[char] = true
-            rec.LastSpawnTick = os.clock()
-            rec.DeadSinceTick = 0
-            rec.DeadStartPos  = nil
-
-            task.spawn(function()
-                local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 8)
-                if not hum or not State.Running then return end
-
-                local diedOnce = false
-                local function OnDied()
-                    if diedOnce or not State.Running then return end
-                    diedOnce = true
-                    local now = os.clock()
-                    rec.DeadSinceTick = now
-                    local hrp = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-                    rec.DeadStartPos = hrp and hrp.Position or nil
-
-                    PruneTimes(rec.DeathTimes, now, 20.0)
-                    table.insert(rec.DeathTimes, now)
-                    if #rec.DeathTimes >= 3 then
-                        MarkSuspectGlow(plr, 45.0)
-                    end
-                end
-
-                Core.TrackConn(hum.Died:Connect(OnDied))
-                Core.TrackConn(hum.HealthChanged:Connect(function(hp)
-                    if hp <= 0.5 then OnDied() end
-                end))
-            end)
-        end
-
-        if not HookedPlrs[plr] then
-            HookedPlrs[plr] = true
-            Core.TrackConn(plr.CharacterAdded:Connect(function(newChar)
-                if State.Running then HookChar(newChar) end
-            end))
-        end
-
-        local curChar = Core.GetCharacter(plr)
-        if curChar then HookChar(curChar) end
-    end
-
-    for _, p in ipairs(Players:GetPlayers()) do
-        AttachSuspectMonitors(p)
-    end
-    Core.TrackConn(Players.PlayerAdded:Connect(function(p)
-        if State.Running then AttachSuspectMonitors(p) end
-    end))
-    Core.TrackConn(Players.PlayerRemoving:Connect(function(p)
-        AntiHacker.Suspects[p.UserId]      = nil
-        AntiHacker.TrackedPosMap[p.UserId] = nil
-    end))
-
-    -- ========================================================================
-    -- HEAVY VERIFICATION HELPERS (ZERO FALSE POSITIVES)
-    -- ========================================================================
-    local function HasAnyHostileWithin(myPos, radius)
-        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-            if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
-                local h = Core.GetRootPart(plr)
-                if h and (h.Position - myPos).Magnitude <= radius then
-                    return true
-                end
-            end
-        end
-        local enemies = Core.GetEnemiesFolder()
-        if enemies then
-            for _, npc in ipairs(enemies:GetChildren()) do
-                if npc:IsA("Model") and Core.IsPlayerAlive(npc) then
-                    local h = Core.GetRootPart(npc)
-                    if h and (h.Position - myPos).Magnitude <= radius then
-                        return true
-                    end
-                end
-            end
-        end
-        local sbs = Workspace:FindFirstChild("SeaBeasts")
-        if sbs then
-            for _, sb in ipairs(sbs:GetChildren()) do
-                local p = sb:IsA("Model") and (sb.PrimaryPart or sb:FindFirstChildWhichIsA("BasePart", true))
-                if p and (p.Position - myPos).Magnitude <= math.max(radius, 520) then
-                    return true
-                end
-            end
-        end
-        return false
-    end
-
-    local function HasActiveDoTEffectOnSelf(myChar)
-        if not myChar then return false end
-        for _, desc in ipairs(myChar:GetDescendants()) do
-            if desc:IsA("Fire") or desc:IsA("Smoke") then
-                if desc.Enabled then return true end
-            elseif desc:IsA("ParticleEmitter") and desc.Enabled then
-                local nl = string.lower(desc.Name or "")
-                for i = 1, #DOT_KEYWORDS do
-                    if string.find(nl, DOT_KEYWORDS[i], 1, true) ~= nil then
-                        return true
-                    end
-                end
-            end
-        end
-        return false
-    end
-
-    -- ========================================================================
-    -- REACHABLE NPC FINDER & NEAREST SAFE ZONE RESOLVER
-    -- ========================================================================
-    local function HasEnemyPlayerNearPoint(pos, radius)
-        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-            if Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
-                local h = Core.GetRootPart(plr)
-                if h and (h.Position - pos).Magnitude <= radius then
-                    return true
-                end
-            end
-        end
-        return false
-    end
-
-    local function IsNPCValidAndReachable(npc, myPos)
-        if not npc or not npc.Parent or not Core.IsPlayerAlive(npc) then return false, nil, math.huge end
-        local nHrp = Core.GetRootPart(npc)
-        if not nHrp then return false, nil, math.huge end
-
-        local nPos   = nHrp.Position
-        local waterY = Core.GetWaterSurfaceY and Core.GetWaterSurfaceY() or -2.2
-        if nPos.Y < (waterY + 2.5) or nPos.Y < -30 then return false, nil, math.huge end
-        if Core.IsPositionInSafeZone(nPos) then return false, nil, math.huge end
-
-        local dist = (nPos - myPos).Magnitude
-        if dist > NPC_MAX_REACH then return false, nil, math.huge end
-        if HasEnemyPlayerNearPoint(nPos, 140) then return false, nil, math.huge end
-
-        return true, nHrp, dist
-    end
-
-    local function FindNearestReachableNPC(myPos)
-        local enemies = Core.GetEnemiesFolder()
-        if not enemies or not myPos then return nil end
-
-        local bestNPC, bestDist = nil, NPC_MAX_REACH + 1
-        for _, npc in ipairs(enemies:GetChildren()) do
-            if npc:IsA("Model") then
-                local ok, _, dist = IsNPCValidAndReachable(npc, myPos)
-                if ok and dist < bestDist then
-                    bestDist = dist
-                    bestNPC  = npc
-                end
-            end
-        end
-        return bestNPC
-    end
-
-    local function SnapToSafeZoneFloor(rawPos)
-        local myChar = Core.GetCharacter(LocalPlayer)
-        FloorRayParams.FilterDescendantsInstances = Core.BuildRaycastIgnoreList(myChar)
-        local probe = Vector3.new(rawPos.X, rawPos.Y + 26, rawPos.Z)
-        local hit   = Workspace:Raycast(probe, Vector3.new(0, -68, 0), FloorRayParams)
-        if hit and hit.Instance and hit.Instance.CanCollide then
-            return Vector3.new(rawPos.X, hit.Position.Y + 3.2, rawPos.Z)
-        end
-        return Vector3.new(rawPos.X, rawPos.Y + 3.5, rawPos.Z)
-    end
-
-    local function FindNearestSafeZoneTarget(myPos)
-        local candidates = {}
-
-        -- 1. Live SafeZone parts from Workspace._WorldOrigin.SafeZones
-        local wo = Core.GetWorldOriginFolder()
-        local szFolder = (wo and wo:FindFirstChild("SafeZones")) or Workspace:FindFirstChild("SafeZones")
-        if szFolder then
-            for _, d in ipairs(szFolder:GetDescendants()) do
-                if d:IsA("BasePart") then
-                    table.insert(candidates, d.Position)
-                end
-            end
-        end
-
-        -- 2. Sea-specific verified SafeZones
-        local curSea = State.IsSea3 and 3 or (State.IsSea2 and 2 or 1)
-        for _, sz in ipairs(FallbackSafeZones) do
-            if sz.Sea == curSea then
-                table.insert(candidates, sz.Pos)
-            end
-        end
-
-        local bestCleanPos, bestCleanDist = nil, math.huge
-        local bestAnyPos, bestAnyDist     = nil, math.huge
-
-        for i = 1, #candidates do
-            local p = candidates[i]
-            local d = (p - myPos).Magnitude
-            -- Avoid far cross-dimension SafeZones (like Temple of Time 28k away) if a same-map SafeZone exists
-            if d < bestAnyDist then
-                bestAnyDist = d
-                bestAnyPos  = p
-            end
-            if d < bestCleanDist and not HasEnemyPlayerNearPoint(p, 220) then
-                bestCleanDist = d
-                bestCleanPos  = p
-            end
-        end
-
-        local chosen = (bestCleanPos and bestCleanDist <= (bestAnyDist + 2400)) and bestCleanPos or bestAnyPos
-        return chosen and SnapToSafeZoneFloor(chosen) or nil
-    end
-
-    -- ========================================================================
-    -- FORCE INSTINCT (KEN HAKI) & DEFENSIVE ABILITIES (ONLY IN SAFEZONE MODE)
-    -- ========================================================================
-    local function ForceInstinctOnNow(forceBoosts)
-        AntiHacker.LastKenForceTick = os.clock()
-        if not State.CommE then Core.ResolveCombatNet() end
-        if State.CommE then
-            task.spawn(function()
-                pcall(function() State.CommE:FireServer("Ken", true) end)
-                if forceBoosts then
-                    pcall(function() State.CommE:FireServer("ActivateAbility") end)
-                end
-            end)
-        end
-
-        if forceBoosts then
-            local char = Core.GetCharacter(LocalPlayer)
-            if char and not Core.IsRaceV4ActiveOnChar(char)
-                and char:GetAttribute("Transformed") ~= true
-                and char:GetAttribute("BeastForm") ~= true
-            then
-                local re = char:FindFirstChild("RaceEnergy")
-                local energyVal = (re and re:IsA("ValueBase") and tonumber(re.Value)) or tonumber(char:GetAttribute("RaceEnergy")) or 0
-                if energyVal >= 1 then
-                    local bp      = LocalPlayer:FindFirstChildOfClass("Backpack")
-                    local awkTool = (bp and bp:FindFirstChild("Awakening")) or char:FindFirstChild("Awakening")
-                    local rf      = awkTool and (awkTool:FindFirstChild("RemoteFunction") or awkTool:FindFirstChildWhichIsA("RemoteFunction", true))
-                    if rf and rf:IsA("RemoteFunction") then
-                        task.spawn(function()
-                            pcall(function() rf:InvokeServer(true) end)
-                        end)
-                    end
-                end
-            end
-        end
-    end
-
-    local function SwitchToSafeZoneMode(myPos)
-        AntiHacker.Mode            = "SAFEZONE"
-        AntiHacker.TargetNPC       = nil
-        AntiHacker.SafeZonePos     = FindNearestSafeZoneTarget(myPos)
-        AntiHacker.SafeZoneArrived = false
-        ForceInstinctOnNow(true)
-        if AntiHacker.UpdateStatusUI then AntiHacker.UpdateStatusUI() end
-        if UI.UpdateAutoSafeStatusLabel then UI.UpdateAutoSafeStatusLabel() end
-    end
-
+    -- Safe stubs so Parts 1, 2, 3, 4, 5, 6 never error with Anti-Hacker removed
+    AntiHacker.Active        = false
+    AntiHacker.Mode          = "IDLE"
+    AntiHacker.TrackedPosMap = {}
+    AntiHacker.ForensicLog   = {}
+    function AntiHacker.IsSuspect() return false end
+    function AntiHacker.GetThreatTag() return nil end
+    function AntiHacker.StopDefense() end
+    function AntiHacker.OnLocalDamage() end
+    function AntiHacker.StepStepped() end
+    function AntiHacker.DumpLogToConsole() end
     function AntiHacker.StartEscape(manualTrigger)
-        if not State.IsLocalAlive then return end
-        local hrp = Core.GetRootPart(LocalPlayer)
-        if not hrp then return end
-        local now = os.clock()
-
-        if AntiHacker.Active then
-            if manualTrigger then
-                AntiHacker.StopDefense(false)
-            end
-            return
-        end
-
-        if not manualTrigger and now < (AntiHacker.CooldownUntil or 0) then return end
-
-        -- Pause conflicting combat/movement systems
-        if State.AutoSafeActive then Core.StopAutoSafeSky(nil) end
-        if Config.TPToTarget and UI.SetTPToTargetState then UI.SetTPToTargetState(false) end
-        AntiHacker.SavedAuraState = Config.AttackAura
-        Config.AttackAura         = false
-        if Aura.Stop then Aura.Stop() end
-        if SilentAim.Clear then SilentAim.Clear() end
-
-        AntiHacker.Active       = true
-        AntiHacker.StartTick    = now
-        AntiHacker.EndTick      = now + 35.0
-        AntiHacker.LastStepTick = now
-
-        Core.UpdateSilentNoclipState(true)
-        Core.UpdateTPStabilizer(true)
-
-        -- Branch 1: Reachable NPC nearby -> drag smoothly to NPC
-        local npc = FindNearestReachableNPC(hrp.Position)
-        if npc then
-            AntiHacker.Mode            = "NPC"
-            AntiHacker.TargetNPC       = npc
-            AntiHacker.SafeZonePos     = nil
-            AntiHacker.SafeZoneArrived = false
+        if not manualTrigger then return end
+        if State.AutoSafeActive then
+            Core.StopAutoSafeSky("Manual drop.")
         else
-            -- Branch 2: No reachable NPC -> force Instinct ON until out of combat + drag into Safe Zone
-            SwitchToSafeZoneMode(hrp.Position)
-        end
-
-        if AntiHacker.UpdateStatusUI then AntiHacker.UpdateStatusUI() end
-        if UI.UpdateAutoSafeStatusLabel then UI.UpdateAutoSafeStatusLabel() end
-    end
-
-    function AntiHacker.StopDefense(allowPostAction)
-        if not AntiHacker.Active then return end
-        AntiHacker.Active          = false
-        AntiHacker.Mode            = "IDLE"
-        AntiHacker.TargetNPC       = nil
-        AntiHacker.SafeZonePos     = nil
-        AntiHacker.SafeZoneArrived = false
-        AntiHacker.CooldownUntil   = os.clock() + 2.5
-
-        if AntiHacker.SavedAuraState then
-            Config.AttackAura         = true
-            AntiHacker.SavedAuraState = false
-        end
-
-        if not State.AutoSafeActive and not Config.TPToTarget then
-            Core.UpdateTPStabilizer(false)
-            Core.UpdateSilentNoclipState(false)
-        end
-
-        local hrp = Core.GetRootPart(LocalPlayer)
-        if hrp then
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.AssemblyLinearVelocity  = Vector3.zero
-        end
-
-        if allowPostAction and State.IsLocalAlive and Config.AntiHackerAutoHop and not Core.IsLocalPlayerInCombatUI() then
-            Core.ExecuteServerHop()
-        end
-
-        if AntiHacker.UpdateStatusUI then AntiHacker.UpdateStatusUI() end
-        if UI.UpdateAutoSafeStatusLabel then UI.UpdateAutoSafeStatusLabel() end
-    end
-
-    -- ========================================================================
-    -- HEAVY 6-GATE DAMAGE DETECTOR (NEVER FIRES ON NORMAL PVP / FARM / DOT)
-    -- ========================================================================
-    function AntiHacker.OnLocalDamage(prevHp, newHp, maxHp, hrp)
-        if not State.Running or not State.IsLocalAlive or not hrp then return end
-        local dmg = (prevHp or maxHp) - newHp
-        if dmg <= 0.5 then return end
-
-        local now = os.clock()
-        local myChar = Core.GetCharacter(LocalPlayer)
-        local myHum  = Core.GetHumanoid(LocalPlayer)
-        if not myChar or not myHum or myHum.Health <= 0.5 then return end
-
-        -- GATE 1: Valid state (not spawning, not seated, not in SafeZone, not drowning, not running TP/AutoSafe)
-        if (now - (State.LastSpawnTick or 0)) < 3.5 then return end
-        if myHum.SeatPart ~= nil or myHum.Sit then return end
-        if Core.IsLocalPlayerInsideSafeZone() then return end
-        if Config.TPToTarget or State.AutoSafeActive then return end
-
-        local myPos  = hrp.Position
-        local waterY = Core.GetWaterSurfaceY and Core.GetWaterSurfaceY() or -2.2
-        if myPos.Y <= (waterY + 6.0) or myPos.Y < -40 then return end
-
-        -- GATE 2: Must have Blox Fruits' real server PvP InCombat indicator active
-        if not Core.IsLocalPlayerInCombatUI() then
-            AntiHacker.PhantomHitCount = 0
-            AntiHacker.PhantomDmgSum   = 0
-            return
-        end
-
-        -- GATE 3: Zero visible hostiles (players, NPCs, bosses, Sea Beasts) within 480 studs now AND for past 3.5s
-        if HasAnyHostileWithin(myPos, HOSTILE_CLEAR_RADIUS) then
-            AntiHacker.LastHostileNearTick = now
-            AntiHacker.PhantomHitCount     = 0
-            AntiHacker.PhantomDmgSum       = 0
-            return
-        end
-        if (now - (AntiHacker.LastHostileNearTick or 0)) < HOSTILE_MEMORY_SEC then
-            return
-        end
-
-        -- GATE 4: Ignore lingering burn/venom/poison DoT ticks from a legit fight within last 8s
-        if (now - (AntiHacker.LastHostileNearTick or 0)) < DOT_MEMORY_SEC and HasActiveDoTEffectOnSelf(myChar) then
-            return
-        end
-
-        -- Check confirmed dead-body TP right onto us
-        local deadHitPlr = nil
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer and not Core.IsPlayerAlliedOrTeammate(plr) then
-                local rec = AntiHacker.Suspects[plr.UserId]
-                if rec and (now - (rec.DeadNearTick or 0)) <= 1.2 then
-                    deadHitPlr = plr
-                    MarkSuspectGlow(plr, 45.0)
-                end
-            end
-        end
-
-        -- GATE 5: Multi-hit confirmation inside 2.8s window (rejects single stray snipes / lag spikes)
-        if (now - AntiHacker.PhantomWindowTick) > PHANTOM_WINDOW_SEC then
-            AntiHacker.PhantomWindowTick  = now
-            AntiHacker.PhantomLastHitTick = now
-            AntiHacker.PhantomHitCount    = 1
-            AntiHacker.PhantomDmgSum      = dmg
-        else
-            if (now - AntiHacker.PhantomLastHitTick) >= PHANTOM_MIN_GAP_SEC then
-                AntiHacker.PhantomHitCount   += 1
-                AntiHacker.PhantomLastHitTick = now
-            end
-            AntiHacker.PhantomDmgSum += dmg
-        end
-
-        local dmgThreshold = math.max(180, (maxHp or 100) * 0.06)
-        local massiveSolo  = (dmg >= (maxHp or 100) * 0.25) and ((now - (AntiHacker.LastHostileNearTick or 0)) >= 6.0)
-        local confirmed    = (AntiHacker.PhantomHitCount >= PHANTOM_MIN_TICKS and AntiHacker.PhantomDmgSum >= dmgThreshold)
-            or massiveSolo
-            or (deadHitPlr ~= nil)
-
-        if not confirmed then return end
-
-        -- Mark likely far-away InCombat suspect with red glow (zero text)
-        if not deadHitPlr then
-            for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-                if not Core.IsPlayerAlliedOrTeammate(plr) and Core.HasServerCombatFlag(plr) then
-                    local ch  = Core.GetCharacter(plr)
-                    local rec = AntiHacker.Suspects[plr.UserId]
-                    if HasSuspectedWeapon(ch) or (rec and #rec.DeathTimes >= 2) then
-                        MarkSuspectGlow(plr, 45.0)
-                    end
-                end
-            end
-        end
-
-        -- GATE 6: Only auto-execute when AUTO is armed
-        if Config.AntiHackerMode and not AntiHacker.Active then
-            AntiHacker.StartEscape(false)
+            Core.StartAutoSafeSky()
         end
     end
 
-    -- ========================================================================
-    -- SERVER-LEGAL SMOOTH STEPPED DRAG (295 studs/s — ZERO BODY DESYNC)
-    -- ========================================================================
-    function AntiHacker.StepStepped(now)
-        if not AntiHacker.Active then return end
-        local dt = math.clamp(now - (AntiHacker.LastStepTick or now), 0.004, 0.05)
-        AntiHacker.LastStepTick = now
+    local function FindHighestThreatNear(myPos, goalPos)
+        local bestPlr, bestPos, bestY, bestReason = nil, nil, -math.huge, nil
+        local refY = math.max(myPos.Y, goalPos.Y)
 
-        local hrp = Core.GetRootPart(LocalPlayer)
-        local hum = Core.GetHumanoid(LocalPlayer)
-        if not State.IsLocalAlive or not hrp or not hum or hum.Health <= 0.5 then
-            AntiHacker.StopDefense(false)
-            return
-        end
+        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+            if plr and plr ~= LocalPlayer and Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
+                if Core.GetPlayerPvpState(plr) ~= "Disable Pvp" then
+                    local eHrp = Core.GetRootPart(plr)
+                    if eHrp then
+                        local ePos         = eHrp.Position
+                        local eVel         = eHrp.AssemblyLinearVelocity or Vector3.zero
+                        local flatFromMe   = Vector2.new(ePos.X - myPos.X, ePos.Z - myPos.Z).Magnitude
+                        local flatFromGoal = Vector2.new(ePos.X - goalPos.X, ePos.Z - goalPos.Z).Magnitude
+                        local minFlat      = math.min(flatFromMe, flatFromGoal)
+                        local dist3D       = (ePos - myPos).Magnitude
+                        local heightGap    = refY - ePos.Y
+                        local climbingFast = (eVel.Y > 35)
 
-        if hrp.Anchored then hrp.Anchored = false end
-        if hum.PlatformStand then hum.PlatformStand = false end
-        Core.UpdateSilentNoclipState(true)
-        Core.UpdateTPStabilizer(true)
-        hrp.AssemblyLinearVelocity  = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
+                        local isThreat = false
+                        local reason   = nil
 
-        local curPos = hrp.Position
+                        if dist3D <= DIRECT_3D_DANGER then
+                            isThreat = true
+                            reason   = "close"
+                        elseif minFlat <= HORIZONTAL_WARN_DIST and heightGap <= HEIGHT_TRIGGER_GAP then
+                            isThreat = true
+                            reason   = "height"
+                        elseif minFlat <= FAST_CLIMB_WARN_DIST and climbingFast and heightGap <= FAST_CLIMB_GAP then
+                            isThreat = true
+                            reason   = "climbing"
+                        end
 
-        if AntiHacker.Mode == "NPC" then
-            local npc = AntiHacker.TargetNPC
-            local ok, nHrp = IsNPCValidAndReachable(npc, curPos)
-            if not ok or not nHrp then
-                -- Try another reachable NPC; if none, seamlessly switch to Safe Zone + Force Instinct
-                local nextNPC = FindNearestReachableNPC(curPos)
-                if nextNPC then
-                    AntiHacker.TargetNPC = nextNPC
-                    nHrp = Core.GetRootPart(nextNPC)
-                else
-                    SwitchToSafeZoneMode(curPos)
-                    return
-                end
-            end
-
-            if nHrp then
-                local goalPos = (nHrp.CFrame * CFrame.new(0, 0, -2.6)).Position
-                local delta   = goalPos - curPos
-                local dist    = delta.Magnitude
-                local lookPt  = Vector3.new(nHrp.Position.X, goalPos.Y, nHrp.Position.Z)
-                local rotCF   = ((lookPt - goalPos).Magnitude > 0.1)
-                    and CFrame.lookAt(Vector3.zero, (lookPt - goalPos).Unit)
-                    or hrp.CFrame.Rotation
-
-                if dist <= 5.0 then
-                    hrp.CFrame = CFrame.new(goalPos) * rotCF
-                else
-                    local step = math.min(dist, GLIDE_SPEED * dt)
-                    hrp.CFrame = CFrame.new(curPos + (delta.Unit * step)) * rotCF
-                end
-            end
-            return
-        end
-
-        if AntiHacker.Mode == "SAFEZONE" then
-            if not AntiHacker.SafeZonePos then
-                AntiHacker.SafeZonePos = FindNearestSafeZoneTarget(curPos)
-            end
-            local goalPos = AntiHacker.SafeZonePos
-            if not goalPos then return end
-
-            local delta = goalPos - curPos
-            local dist  = delta.Magnitude
-
-            if dist <= 6.0 then
-                AntiHacker.SafeZoneArrived = true
-                hrp.CFrame = CFrame.new(goalPos) * hrp.CFrame.Rotation
-            else
-                AntiHacker.SafeZoneArrived = false
-                local step = math.min(dist, GLIDE_SPEED * dt)
-                hrp.CFrame = CFrame.new(curPos + (delta.Unit * step)) * hrp.CFrame.Rotation
-            end
-        end
-    end
-
-    -- ========================================================================
-    -- 4Hz HOSTILE MEMORY TRACKER + FORCE INSTINCT LOOP + COMBAT EXIT CHECK
-    -- ========================================================================
-    function AntiHacker.StepHeartbeat(now)
-        if State.IsLocalAlive and (now - AntiHacker.LastSample4HzTick) >= 0.25 then
-            AntiHacker.LastSample4HzTick = now
-            local myHrp = Core.GetRootPart(LocalPlayer)
-            local myPos = myHrp and myHrp.Position
-
-            if myPos then
-                if HasAnyHostileWithin(myPos, HOSTILE_CLEAR_RADIUS) then
-                    AntiHacker.LastHostileNearTick = now
-                end
-
-                for _, plr in ipairs(Players:GetPlayers()) do
-                    if plr ~= LocalPlayer and not Core.IsPlayerAlliedOrTeammate(plr) then
-                        local rec = GetSuspectRecord(plr)
-                        local ch  = Core.GetCharacter(plr)
-                        local hrp = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
-                        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-                        if rec and hrp and hum then
-                            local curP = hrp.Position
-                            if hum.Health <= 0.5 then
-                                local deadAge = (rec.DeadSinceTick > 0) and (now - rec.DeadSinceTick) or 0
-                                if deadAge >= 0.6 and rec.DeadStartPos then
-                                    if (curP - rec.DeadStartPos).Magnitude > 80 and (curP - myPos).Magnitude <= 60 then
-                                        rec.DeadNearTick = now
-                                    end
-                                end
-                            end
-                            AntiHacker.TrackedPosMap[plr.UserId] = curP
+                        if isThreat and ePos.Y > bestY then
+                            bestY      = ePos.Y
+                            bestPlr    = plr
+                            bestPos    = ePos
+                            bestReason = reason
                         end
                     end
                 end
             end
         end
 
-        -- Force Instinct ON continuously in SAFEZONE mode while still InCombat
-        if AntiHacker.Active and AntiHacker.Mode == "SAFEZONE" and State.IsLocalAlive then
-            if Core.IsLocalPlayerInCombatUI() and (now - AntiHacker.LastKenForceTick) >= KEN_FORCE_INTERVAL then
-                ForceInstinctOnNow(false)
+        return bestPlr, bestPos, bestReason
+    end
+
+    local function LaunchSkyTween(hrp, goalPos, extendBuffer)
+        if State.AutoSafeTween then
+            pcall(function() State.AutoSafeTween:Cancel() end)
+            State.AutoSafeTween = nil
+        end
+
+        local curPos   = hrp.Position
+        local dist     = (goalPos - curPos).Magnitude
+        local flySpeed = math.clamp(tonumber(Config.AutoSafeTweenSpeed) or 305, 180, 340)
+        local flyTime  = math.clamp(dist / flySpeed, 0.22, 2.6)
+
+        State.AutoSafeArrived = false
+        State.AutoSafeGoalPos = goalPos
+
+        if extendBuffer then
+            local now = os.clock()
+            State.AutoSafeEndTick = math.max(State.AutoSafeEndTick or 0, now + flyTime + extendBuffer)
+        end
+
+        Core.UpdateSilentNoclipState(true)
+        Core.UpdateTPStabilizer(true)
+        hrp.AssemblyLinearVelocity  = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+
+        local goalCF = CFrame.new(goalPos) * hrp.CFrame.Rotation
+        local tw     = TweenService:Create(hrp, TweenInfo.new(flyTime, Enum.EasingStyle.Linear), { CFrame = goalCF })
+        State.AutoSafeTween = tw
+
+        tw.Completed:Connect(function(pbState)
+            if State.AutoSafeTween == tw then
+                State.AutoSafeTween = nil
+            end
+            if State.AutoSafeActive and pbState == Enum.PlaybackState.Completed then
+                State.AutoSafeArrived = true
+            end
+        end)
+        tw:Play()
+        return flyTime
+    end
+
+    -- Upgrade Core.StartAutoSafeSky to start above any nearby elevated player and support multi-climb
+    function Core.StartAutoSafeSky()
+        if State.AutoSafeActive or not State.IsLocalAlive then return false end
+        local hrp = Core.GetRootPart(LocalPlayer)
+        if not hrp then return false end
+
+        local now = os.clock()
+        if Config.TPToTarget and UI.SetTPToTargetState then
+            UI.SetTPToTargetState(false)
+        end
+
+        local basePos  = hrp.Position
+        local startY   = basePos.Y
+        local initStep = tonumber(Config.AutoSafeAltitude) or 420
+
+        -- If a nearby enemy is already above us, base initial climb off their height
+        for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+            if plr and plr ~= LocalPlayer and Core.IsPlayerAlive(plr) and not Core.IsPlayerAlliedOrTeammate(plr) then
+                local eHrp = Core.GetRootPart(plr)
+                if eHrp then
+                    local flat = Vector2.new(eHrp.Position.X - basePos.X, eHrp.Position.Z - basePos.Z).Magnitude
+                    if flat <= HORIZONTAL_WARN_DIST and eHrp.Position.Y > startY then
+                        startY = eHrp.Position.Y
+                    end
+                end
             end
         end
 
-        -- Clean exit once out of combat (after reaching SafeZone or timing out)
-        if AntiHacker.Active and (now - AntiHacker.LastCombatPollTick) >= 0.25 then
-            AntiHacker.LastCombatPollTick = now
-            local elapsed     = now - (AntiHacker.StartTick or now)
-            local outOfCombat = not Core.IsLocalPlayerInCombatUI()
+        local skyY    = math.clamp(startY + initStep, 460, MAX_SKY_Y)
+        local goalPos = Vector3.new(basePos.X, skyY, basePos.Z)
 
-            if AntiHacker.Mode == "SAFEZONE" then
-                if outOfCombat and (AntiHacker.SafeZoneArrived or Core.IsLocalPlayerInsideSafeZone() or elapsed >= 3.0) then
-                    AntiHacker.StopDefense(true)
-                elseif now >= AntiHacker.EndTick and outOfCombat then
-                    AntiHacker.StopDefense(true)
-                end
-            elseif AntiHacker.Mode == "NPC" then
-                if outOfCombat and elapsed >= 3.0 then
-                    AntiHacker.StopDefense(true)
-                elseif now >= AntiHacker.EndTick then
-                    AntiHacker.StopDefense(false)
-                end
-            end
+        State.AutoSafeActive        = true
+        State.AutoSafeArrived       = false
+        State.AutoSafeGoalPos       = goalPos
+        State.AutoSafeNeedHealReset = true
+
+        SkyEscalator.ClimbLevel     = 0
+        SkyEscalator.LastClimbTick  = now
+        SkyEscalator.LastChaserName = ""
+
+        pcall(function()
+            local hum = Core.GetHumanoid(LocalPlayer)
+            if hrp.Anchored then hrp.Anchored = false end
+            if hum and hum.PlatformStand then hum.PlatformStand = false end
+        end)
+
+        local flyTime = LaunchSkyTween(hrp, goalPos, nil)
+        State.AutoSafeEndTick = now + flyTime + (tonumber(Config.AutoSafeDuration) or 15.0)
+
+        if UI.UpdateAutoSafeStatusLabel then pcall(UI.UpdateAutoSafeStatusLabel) end
+        if UI.Notify then UI.Notify("Auto Safe [FLY]", "Low HP! Flying to sky (chaser evade active).", 2.2) end
+        return true
+    end
+
+    -- Wrap Core.StopAutoSafeSky so escalator state always resets cleanly
+    local origStopAutoSafe = Core.StopAutoSafeSky
+    function Core.StopAutoSafeSky(reasonText)
+        SkyEscalator.ClimbLevel     = 0
+        SkyEscalator.LastChaserName = ""
+        return origStopAutoSafe(reasonText)
+    end
+
+    -- Escalate higher whenever a chasing player gets close to our height
+    local function EscalateHigherFromChaser(hrp, chaserPlr, chaserPos, now)
+        local curPos  = hrp.Position
+        local curGoal = State.AutoSafeGoalPos or curPos
+        local refY    = math.max(curPos.Y, curGoal.Y, chaserPos.Y)
+
+        local newX = curGoal.X
+        local newZ = curGoal.Z
+        local newY = math.min(refY + CLIMB_STEP_Y, MAX_SKY_Y)
+
+        local awayFlat = Vector3.new(curPos.X - chaserPos.X, 0, curPos.Z - chaserPos.Z)
+        local awayUnit = (awayFlat.Magnitude > 0.5) and awayFlat.Unit or Vector3.new(1, 0, 0)
+
+        -- If chaser is already at or above our head, sidestep away so we don't fly into their hitbox
+        if chaserPos.Y >= (curPos.Y - 40) and awayFlat.Magnitude <= 65 then
+            newX = curPos.X + (awayUnit.X * SIDESTEP_DIST)
+            newZ = curPos.Z + (awayUnit.Z * SIDESTEP_DIST)
+        end
+
+        -- If we already hit the max sky ceiling, glide horizontally away from the chaser
+        if (newY - curGoal.Y) < 120 then
+            newX = curPos.X + (awayUnit.X * 420)
+            newZ = curPos.Z + (awayUnit.Z * 420)
+        end
+
+        local nextGoal = Vector3.new(newX, newY, newZ)
+
+        SkyEscalator.ClimbLevel    += 1
+        SkyEscalator.LastClimbTick  = now
+        SkyEscalator.LastChaserName = chaserPlr and chaserPlr.Name or "Player"
+
+        LaunchSkyTween(hrp, nextGoal, 4.0)
+
+        if UI.UpdateAutoSafeStatusLabel then pcall(UI.UpdateAutoSafeStatusLabel) end
+        if UI.Notify then
+            UI.Notify(
+                "Auto Safe [UP x" .. tostring(SkyEscalator.ClimbLevel) .. "]",
+                SkyEscalator.LastChaserName .. " got close -> climbing to Y=" .. tostring(math.floor(newY)),
+                1.8
+            )
+        end
+    end
+
+    -- Driven automatically by Part 6's Master Heartbeat loop
+    function AntiHacker.StepHeartbeat(now)
+        if not State.Running or not State.AutoSafeActive or not State.IsLocalAlive then
+            return
+        end
+        if (now - SkyEscalator.LastScanTick) < SCAN_INTERVAL then
+            return
+        end
+        SkyEscalator.LastScanTick = now
+
+        if (now - SkyEscalator.LastClimbTick) < CLIMB_COOLDOWN then
+            return
+        end
+
+        local hrp = Core.GetRootPart(LocalPlayer)
+        if not hrp then return end
+
+        local curGoal = State.AutoSafeGoalPos or hrp.Position
+        local chaserPlr, chaserPos = FindHighestThreatNear(hrp.Position, curGoal)
+        if chaserPlr and chaserPos then
+            EscalateHigherFromChaser(hrp, chaserPlr, chaserPos, now)
         end
     end
 
     getgenv().__BFAntiHackerStop = function()
-        AntiHacker.StopDefense(false)
+        SkyEscalator.ClimbLevel     = 0
+        SkyEscalator.LastChaserName = ""
         table.clear(AntiHacker.TrackedPosMap)
-        table.clear(AntiHacker.Suspects)
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 7A END: HEAVY 6-GATE DETECTOR + NPC / INSTINCT + SAFEZONE DRAG] <<<<<<<<<<<<<<<<<<<<
-
-
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 7A END: ENHANCED AUTO SAFE SKY ESCALATOR] <<<<<<<<<<<<<<<<<<<<
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 7B START: /e newgui RADAR (RED-GLOW SUSPECTS), AUTO SAFE & RESCUE CARD] >>>>>>>>>>>>>>>>>>>>
 do
     local ScreenGui = UI.ScreenGui
