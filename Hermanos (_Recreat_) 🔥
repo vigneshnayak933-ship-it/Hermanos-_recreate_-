@@ -12401,3 +12401,494 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, INPUTS & FULL SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
+-- ============================================================================
+-- [SINGLE DROP-IN PATCH] SMOOTH RED LINE, FULL-RANGE AIM & LOCK-SCREEN FIX
+-- Paste once at the very bottom of File 12.lua (below SECTION 13 END)
+-- ============================================================================
+do
+    local Ctx = SilentAim and SilentAim._Ctx
+    if not Ctx then return end
+
+    local Session                 = Ctx.Session
+    local BF                      = Ctx.BF
+    local Predictor               = Ctx.Predictor
+    local Hooks                   = Ctx.Hooks
+    local SilentCfg               = Ctx.SilentCfg
+    local SA_State                = Ctx.SA_State
+    local SA_Cache                = Ctx.SA_Cache
+    local FastHook                = Ctx.FastHook
+    local HookState               = Ctx.HookState
+    local fnIsA                   = Ctx.fnIsA
+    local fnFindFirstChild        = Ctx.fnFindFirstChild
+    local fnFindFirstChildOfClass = Ctx.fnFindFirstChildOfClass
+
+    -- 1. SMOOTH ZERO-VIBRATION RED LINE (WELDED TO HRP, UPDATES EVERY FRAME)
+    pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
+
+    local TargetSphereAdorn = VisualsFolder:FindFirstChild("BFTargetSphere")
+    local TargetLineAdorn   = VisualsFolder:FindFirstChild("BFTargetLine")
+    local TargetRedBeam     = WorldVisualsFolder:FindFirstChild("BFRedBeam")
+
+    function Visuals.UpdateTargetVisualizers(targetObj)
+        if TargetRedBeam then
+            TargetRedBeam.Enabled = false
+        end
+
+        if State.GuiHiddenByChat or not State.IsLocalAlive then
+            if TargetSphereAdorn then TargetSphereAdorn.Visible = false end
+            if TargetLineAdorn then TargetLineAdorn.Visible = false end
+            return
+        end
+
+        if targetObj then
+            if targetObj ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(targetObj) then
+                targetObj = nil
+            elseif not Core.IsMobTarget(targetObj) and Core.IsPlayerAlliedOrTeammate(targetObj) then
+                targetObj = nil
+            end
+        end
+
+        local myHrp = Core.GetRootPart(LocalPlayer)
+        local tChar = targetObj and Core.GetCharacter(targetObj)
+        local tHrp  = targetObj and Core.GetRootPart(targetObj)
+        local tHum  = targetObj and Core.GetHumanoid(targetObj)
+
+        if not myHrp or not tChar or not tHrp or not tHum or tHum.Health <= 0.5 then
+            if TargetSphereAdorn then
+                TargetSphereAdorn.Visible = false
+                TargetSphereAdorn.Adornee = nil
+            end
+            if TargetLineAdorn then
+                TargetLineAdorn.Visible = false
+                TargetLineAdorn.Adornee = nil
+            end
+            return
+        end
+
+        if TargetSphereAdorn then
+            if Config.DrawSphere then
+                TargetSphereAdorn.Adornee = tHrp
+                TargetSphereAdorn.Visible = true
+            else
+                TargetSphereAdorn.Visible = false
+            end
+        end
+
+        if TargetLineAdorn then
+            if Config.DrawRedLine then
+                local localEnd = myHrp.CFrame:PointToObjectSpace(tHrp.Position)
+                local dist     = localEnd.Magnitude
+                if dist > 0.05 then
+                    local unitLocal = localEnd / dist
+                    local upVec     = (math.abs(unitLocal.Y) > 0.99) and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
+                    TargetLineAdorn.Adornee = myHrp
+                    TargetLineAdorn.Size    = Vector3.new(0.06, 0.06, dist)
+                    TargetLineAdorn.CFrame  = CFrame.lookAt(Vector3.zero, localEnd, upVec) * CFrame.new(0, 0, -dist * 0.5)
+                    TargetLineAdorn.Visible = true
+                else
+                    TargetLineAdorn.Visible = false
+                end
+            else
+                TargetLineAdorn.Visible = false
+            end
+        end
+    end
+    Core.UpdateTargetVisualizers = Visuals.UpdateTargetVisualizers
+
+    RunService:BindToRenderStep("BloxFruitPvpRedLineSmooth", Enum.RenderPriority.Camera.Value + 2, function()
+        if not State.Running then
+            pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
+            return
+        end
+        pcall(Visuals.UpdateTargetVisualizers, State.VisualLineTarget)
+    end)
+
+    Session.OnStop(function()
+        pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
+    end)
+
+    -- 2. FULL-RANGE TARGET SYNC (RADAR + RED LINE + SILENT AIM ALWAYS MATCH)
+    function Core.GetBestTarget()
+        if not State.IsLocalAlive then return nil end
+        local myHrp = Core.GetRootPart(LocalPlayer)
+        if not myHrp then return nil end
+        local myPos      = myHrp.Position
+        local maxRange   = Config.AimRange or 900
+        local aimMode    = Config.AimTarget or "Player"
+        local requireFOV = (Config.SilentAimMode == "FOV" and Config.ShowFOV)
+
+        if Config.TPToTarget then
+            local sticky = State.TPStickyTarget
+            if sticky and Core.IsTargetAllowedByAimMode(sticky) and Core.IsPlayerAlive(sticky) then
+                if Core.CanTargetPlayer(sticky) or sticky == State.ManualSelectedTarget then return sticky end
+            end
+            local nextTP = (State.VisualLineTarget
+                and Core.IsTargetAllowedByAimMode(State.VisualLineTarget)
+                and Core.IsPlayerAlive(State.VisualLineTarget)
+                and Core.CanTargetPlayer(State.VisualLineTarget))
+                and State.VisualLineTarget
+                or Core.GetNearestTarget()
+            State.TPStickyTarget = nextTP
+            return nextTP
+        end
+
+        -- Priority 1: Manual Radar Target (full AimRange, ignores FOV)
+        if State.ManualSelectedTarget then
+            if Core.IsPlayerAlive(State.ManualSelectedTarget) then
+                local canHitManual, st = Core.CanTargetPlayer(State.ManualSelectedTarget)
+                if canHitManual and st ~= "Disable Pvp" then
+                    local mHrp = Core.GetRootPart(State.ManualSelectedTarget)
+                    if mHrp and (myPos - mHrp.Position).Magnitude <= maxRange then
+                        return State.ManualSelectedTarget
+                    end
+                end
+            else
+                State.ManualSelectedTarget = nil
+            end
+        end
+
+        if State.LockedTarget then
+            if Core.IsTargetAllowedByAimMode(State.LockedTarget) and Core.IsPlayerAlive(State.LockedTarget) and Core.CanTargetPlayer(State.LockedTarget) then
+                local tHrp = Core.GetRootPart(State.LockedTarget)
+                if tHrp and (myPos - tHrp.Position).Magnitude <= maxRange then return State.LockedTarget end
+            end
+            State.LockedTarget      = nil
+            State.CameraLockedPoint = nil
+        end
+
+        local bestFOV, distFOV = nil, maxRange + 1
+        local bestAny, distAny = nil, maxRange + 1
+
+        if aimMode == "Player" or aimMode == "Both" then
+            for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+                if Core.CanTargetPlayer(plr) then
+                    local tHrp = Core.GetRootPart(plr)
+                    if tHrp then
+                        local d = (myPos - tHrp.Position).Magnitude
+                        if d <= maxRange then
+                            if d < distAny then distAny = d; bestAny = plr end
+                            if Core.IsWithinFOVCircle(tHrp.Position) and d < distFOV then distFOV = d; bestFOV = plr end
+                        end
+                    end
+                end
+            end
+        end
+
+        if aimMode == "Mob" or aimMode == "Both" then
+            for _, mob in ipairs(Core.GetAllCandidateMobs()) do
+                if not State.BlacklistedTargets[mob] then
+                    local mHrp = Core.GetRootPart(mob)
+                    if mHrp then
+                        local d = (myPos - mHrp.Position).Magnitude
+                        if d <= maxRange then
+                            if d < distAny then distAny = d; bestAny = mob end
+                            if Core.IsWithinFOVCircle(mHrp.Position) and d < distFOV then distFOV = d; bestFOV = mob end
+                        end
+                    end
+                end
+            end
+        end
+
+        return (requireFOV and bestFOV) or bestAny
+    end
+
+    -- 3. FULL-RANGE CLEAN FRUIT M1 OVERRIDE (NO 280-STUD CAP, ZERO PARTICLE LAG)
+    local prevRedirectFn = HookState.RedirectFn
+    HookState.RedirectFn = function(selfInst, method, args, n)
+        if selfInst and selfInst.Name == "LeftClickRemote" then
+            local now = os.clock()
+            SA_State.LastNonFActionTick    = now
+            SA_State.LastManualFruitM1Tick = now
+
+            if not HookState.Active or HookState.HasCombatTool ~= true then return false end
+            if not SilentAim.IsTargetValid() or Hooks.IsBypassedActionNow() then return false end
+            if not Config.CameraLock and not SilentCfg.AllowFruitM1 then return false end
+            if not Hooks.IsSilentHookReady(false, false) then return false end
+
+            local maxM1Dist = math.max(Config.AimRange or 900, 900)
+            if (tonumber(HookState.TargetDist) or math.huge) > maxM1Dist then return false end
+
+            local aimPos = Hooks.GetAimPosForHook(false)
+            if not aimPos then return false end
+
+            local rootPos = (typeof(HookState.RootPos) == "Vector3" and HookState.RootPos ~= Vector3.zero) and HookState.RootPos or HookState.ShotOrigin
+            local aimDir  = aimPos - rootPos
+            if aimDir.Magnitude <= 0.01 then return false end
+            local aimUnit = aimDir.Unit
+
+            local a1 = args[1]
+            if typeof(a1) == "Vector3" then
+                local mag = a1.Magnitude
+                if mag >= 0.01 and mag <= 1.15 then
+                    args[1] = aimUnit
+                    return true
+                elseif mag > 1.15 and mag <= 500 and (a1 - rootPos).Magnitude > 900 then
+                    args[1] = aimUnit * mag
+                    return true
+                elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 2500 then
+                    args[1] = aimPos
+                    return true
+                end
+            elseif typeof(a1) == "CFrame" then
+                args[1] = CFrame.lookAt(a1.Position, aimPos)
+                return true
+            end
+            return false
+        end
+
+        if type(prevRedirectFn) == "function" then
+            return prevRedirectFn(selfInst, method, args, n)
+        end
+        return false
+    end
+
+    -- 4. FRAME-0 LOCK-SCREEN & NON-LOCK-SCREEN AIM TRIGGER + STUCK-HOLD CLEANER
+    local function OpenCombatWindowInstant(dur, isGun)
+        if not BF.IsAnyAimRoutingEnabled() or not HookState.HasCombatTool or not FastHook.Ready then return end
+        if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return end
+
+        local now = os.clock()
+        HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + (dur or 0.65))
+        if isGun or HookState.ToolKind == "Gun" then
+            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + math.min(dur or 0.60, 0.60))
+        end
+
+        local liveAim = Predictor.GetLiveSubFramePos(isGun or HookState.ToolKind == "Gun")
+        if liveAim and liveAim ~= Vector3.zero then
+            local diff   = liveAim - SA_Cache.OriginPos
+            local uDir   = (diff.Magnitude > 0.001) and diff.Unit or SA_Cache.UnitDir
+            local liveCF = CFrame.lookAt(liveAim, liveAim + uDir)
+            SA_Cache.TargetPos = liveAim
+            SA_Cache.HitCFrame = liveCF
+            SA_Cache.UnitDir   = uDir
+            SilentAim.SyncToolAimValues(liveAim, liveCF, SA_Cache.AimPart)
+        end
+    end
+
+    -- Hook Tool.Activated (catches every weapon/fruit/gun tap in Lock Screen & normal mode!)
+    local HookedActTools = setmetatable({}, { __mode = "k" })
+    local function WatchToolActivated(tool)
+        if not tool or not fnIsA(tool, "Tool") or HookedActTools[tool] then return end
+        HookedActTools[tool] = true
+        Session.Bind(tool.Activated, function()
+            if HookState.ToolKind == "Fruit" then
+                SA_State.LastManualFruitM1Tick = os.clock()
+            end
+            OpenCombatWindowInstant(0.65, HookState.ToolKind == "Gun")
+        end)
+    end
+
+    local function WatchCharTools(char)
+        if not char then return end
+        local eq = fnFindFirstChildOfClass(char, "Tool")
+        if eq then WatchToolActivated(eq) end
+        Session.Bind(char.ChildAdded, function(ch)
+            if fnIsA(ch, "Tool") then WatchToolActivated(ch) end
+        end)
+    end
+    if LocalPlayer.Character then WatchCharTools(LocalPlayer.Character) end
+    Session.Bind(LocalPlayer.CharacterAdded, WatchCharTools)
+
+    local function NormToken(s)
+        local t = string.lower(tostring(s or ""))
+        return string.gsub(t, "[%[%]()%s]+", "")
+    end
+
+    local function ClassifyTouchGui(pos)
+        local pGui = fnFindFirstChildOfClass(LocalPlayer, "PlayerGui")
+        if not pGui then return "WORLD", nil end
+        local ok, objs = pcall(pGui.GetGuiObjectsAtPosition, pGui, pos.X, pos.Y)
+        if not ok or type(objs) ~= "table" then return "WORLD", nil end
+
+        local sawSkillKey = nil
+        for i = 1, #objs do
+            local obj = objs[i]
+            if obj and obj.Visible then
+                if UI.ScreenGui and obj:IsDescendantOf(UI.ScreenGui) then
+                    return "HUB", nil
+                end
+                local cur = obj
+                for _ = 1, 5 do
+                    if not cur or cur == pGui then break end
+                    local low = string.lower(cur.Name or "")
+                    local txt = (cur:IsA("TextLabel") or cur:IsA("TextButton")) and string.lower(cur.Text or "") or ""
+                    local tok = NormToken(cur.Name)
+                    local ttx = NormToken(txt)
+
+                    if string.find(low, "soru", 1, true) or string.find(low, "flash", 1, true)
+                        or string.find(txt, "soru", 1, true) or string.find(txt, "flash", 1, true)
+                    then
+                        return "SORU", nil
+                    elseif string.find(low, "jump", 1, true) or string.find(txt, "jump", 1, true) then
+                        return "JUMP", nil
+                    elseif string.find(low, "dash", 1, true) or ttx == "dash" then
+                        return "DASH", nil
+                    elseif string.find(low, "shiftlock", 1, true)
+                        or string.find(low, "mouselock", 1, true)
+                        or string.find(low, "lockbutton", 1, true)
+                        or string.find(low, "lockview", 1, true)
+                        or string.find(low, "thumbstick", 1, true)
+                        or string.find(low, "backpack", 1, true)
+                        or string.find(low, "hotbar", 1, true)
+                        or string.find(low, "chat", 1, true)
+                        or string.find(low, "topbar", 1, true)
+                    then
+                        return "UI_IGNORE", nil
+                    end
+
+                    if not sawSkillKey then
+                        for _, kStr in ipairs({ tok, ttx }) do
+                            if kStr == "z" or kStr == "skillz" or kStr == "movez" or string.sub(kStr, 1, 2) == "z-" then sawSkillKey = "Z"
+                            elseif kStr == "x" or kStr == "skillx" or kStr == "movex" or string.sub(kStr, 1, 2) == "x-" then sawSkillKey = "X"
+                            elseif kStr == "c" or kStr == "skillc" or kStr == "movec" or string.sub(kStr, 1, 2) == "c-" then sawSkillKey = "C"
+                            elseif kStr == "v" or kStr == "skillv" or kStr == "movev" or string.sub(kStr, 1, 2) == "v-" then sawSkillKey = "V"
+                            elseif kStr == "f" or kStr == "skillf" or kStr == "movef" or string.sub(kStr, 1, 2) == "f-" then sawSkillKey = "F" end
+                        end
+                    end
+
+                    cur = cur.Parent
+                end
+            end
+        end
+
+        if sawSkillKey then
+            return "SKILL", sawSkillKey
+        end
+        return "UI_OTHER", nil
+    end
+
+    Session.Bind(UserInputService.InputBegan, function(input, gp)
+        if input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local now = os.clock()
+
+        if gp then
+            local kind, sKey = ClassifyTouchGui(input.Position)
+            if kind == "SORU" then
+                SilentAim.MarkSoruPressed(0.65)
+            elseif kind == "JUMP" then
+                SA_State.JumpBypassUntil    = now + 0.30
+                HookState.GunRayWindowUntil = 0
+            elseif kind == "DASH" then
+                SilentAim.MarkNormalDash(0.40)
+                HookState.CombatAimWindowUntil = 0
+                HookState.GunRayWindowUntil    = 0
+            elseif kind == "SKILL" and sKey then
+                if sKey == "F" then
+                    SA_State.LastFPressTick = now
+                    if SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
+                        SA_State.IsHoldingMobileSkill = true
+                        SA_State.IsChargingHold       = true
+                        SilentAim.MarkFMovePressed(false)
+                        SilentAim.ArmSkillInput("F", 1.05)
+                    else
+                        SilentAim.MarkFMovePressed(true)
+                        SilentAim.RestoreAutoRotate()
+                    end
+                else
+                    SA_State.IsHoldingMobileSkill = true
+                    SA_State.IsChargingHold       = true
+                    SA_State.LastNonFActionTick   = now
+                    SilentAim.ArmSkillInput(sKey, 1.05)
+                end
+            end
+            return
+        end
+
+        -- Screen tap (works identically whether Blox Fruits Lock Screen green dot is ON or OFF!)
+        if HookState.ToolKind == "Fruit" then
+            SA_State.LastManualFruitM1Tick = now
+        end
+        OpenCombatWindowInstant(0.65, HookState.ToolKind == "Gun")
+    end)
+
+    -- Always clear mobile skill hold on finger lift (prevents stuck holds from breaking Lock Screen!)
+    Session.Bind(UserInputService.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.Touch then
+            if SA_State.IsHoldingMobileSkill or SA_State.IsChargingHold then
+                local now = os.clock()
+                SA_State.IsHoldingMobileSkill = false
+                SA_State.IsChargingHold       = false
+                HookState.ToolHolding         = false
+                SA_State.LastSkillRelTick     = now
+                if BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsFlightActive() and not SilentAim.IsNormalDashing() then
+                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.55)
+                end
+            end
+        end
+    end)
+
+    -- 5. EXTRA PARENT-NAME MOBILE SKILL BUTTON SCANNER
+    local function DetectParentNamedSkill(btn)
+        if not btn or not btn:IsA("GuiButton") then return nil end
+        if UI.ScreenGui and btn:IsDescendantOf(UI.ScreenGui) then return nil end
+        if SA_State.HookedSkillButtons[btn] then return nil end
+
+        local par, inSkillUI = btn.Parent, false
+        while par and par ~= game do
+            local pn = string.lower(par.Name or "")
+            if string.find(pn, "skill", 1, true) or string.find(pn, "move", 1, true)
+                or string.find(pn, "contextaction", 1, true) or string.find(pn, "mobile", 1, true)
+            then
+                inSkillUI = true
+                break
+            end
+            par = par.Parent
+        end
+        if not inSkillUI then return nil end
+
+        local checkList = { NormToken(btn.Name) }
+        if btn.Parent and btn.Parent ~= game then table.insert(checkList, NormToken(btn.Parent.Name)) end
+        if btn.Parent and btn.Parent.Parent and btn.Parent.Parent ~= game then table.insert(checkList, NormToken(btn.Parent.Parent.Name)) end
+        for _, t in ipairs(checkList) do
+            if t == "z" or t == "skillz" or t == "movez" then return "Z"
+            elseif t == "x" or t == "skillx" or t == "movex" then return "X"
+            elseif t == "c" or t == "skillc" or t == "movec" then return "C"
+            elseif t == "v" or t == "skillv" or t == "movev" then return "V"
+            elseif t == "f" or t == "skillf" or t == "movef" then return "F" end
+        end
+        return nil
+    end
+
+    local function HookExtraSkillBtn(btn)
+        local role = DetectParentNamedSkill(btn)
+        if not role then return end
+        SA_State.HookedSkillButtons[btn] = true
+        Session.Bind(btn.InputBegan, function(inp)
+            if inp.UserInputType ~= Enum.UserInputType.Touch and inp.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+            local now = os.clock()
+            if role == "F" then
+                SA_State.LastFPressTick = now
+                if SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
+                    SA_State.IsHoldingMobileSkill = true
+                    SA_State.IsChargingHold       = true
+                    SilentAim.MarkFMovePressed(false)
+                    SilentAim.ArmSkillInput("F", 1.05)
+                else
+                    SilentAim.MarkFMovePressed(true)
+                    SilentAim.RestoreAutoRotate()
+                end
+            else
+                SA_State.IsHoldingMobileSkill = true
+                SA_State.IsChargingHold       = true
+                SA_State.LastNonFActionTick   = now
+                SilentAim.ArmSkillInput(role, 1.05)
+            end
+        end)
+    end
+
+    task.spawn(function()
+        local pGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+        if not pGui or not Session.IsAlive() then return end
+        for _, gName in ipairs({ "Main", "Main (minimal)", "TouchGui", "ContextActionGui", "MobileContextButtons" }) do
+            local g = pGui:FindFirstChild(gName)
+            if g then
+                for _, d in ipairs(g:GetDescendants()) do
+                    if d:IsA("GuiButton") then HookExtraSkillBtn(d) end
+                end
+                Session.Bind(g.DescendantAdded, function(d)
+                    if d:IsA("GuiButton") then task.defer(HookExtraSkillBtn, d) end
+                end)
+            end
+        end
+    end)
+end
