@@ -13692,3 +13692,636 @@ do
     end))
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 15 END: ZERO-DROP UNIVERSAL WALK ON WATER] <<<<<<<<<<<<<<<<<<<<
+-- ============================================================================
+-- [SECTION 16: SILENT AIM STUDS SLIDER + STICKY ANTI-SPAWN-WHIP + UNBREAKABLE RED LINE]
+-- Paste ONCE at the very bottom of your GitHub file (below SECTION 15 END).
+-- ============================================================================
+do
+    local Ctx = SilentAim and SilentAim._Ctx
+    if not Ctx then return end
+
+    local Session      = Ctx.Session
+    local BF           = Ctx.BF
+    local Hooks        = Ctx.Hooks
+    local CacheEngine  = Ctx.CacheEngine
+    local SilentCfg    = Ctx.SilentCfg
+    local SA_State     = Ctx.SA_State
+    local HookState    = Ctx.HookState
+
+    -- ========================================================================
+    -- [16.1] PROMINENT "SILENT AIM DISTANCE (STUDS)" SLIDER IN COMBAT TAB
+    -- Placed directly underneath "Silent Aim" (50 - 3000 studs + - / + buttons)
+    -- ========================================================================
+    do
+        local MIN_STUDS = 50
+        local MAX_STUDS = 3000
+        Config.AimRange = math.clamp(tonumber(Config.AimRange) or 900, MIN_STUDS, MAX_STUDS)
+
+        local contentArea = UI.MainWindow and UI.MainWindow:FindFirstChild("ContentArea")
+        local combatPage  = contentArea and contentArea:FindFirstChild("CombatPage")
+
+        if combatPage then
+            -- Remove old copy if re-run
+            local oldBar = combatPage:FindFirstChild("Silent Aim Distance (Studs)_SliderCard")
+            if oldBar then oldBar:Destroy() end
+
+            -- Space out existing LayoutOrders x10 so we can slot directly under "Silent Aim"
+            local silentAimOrder = 30
+            local oldAimRangeCard = nil
+            for _, ch in ipairs(combatPage:GetChildren()) do
+                if ch:IsA("GuiObject") then
+                    if ch.LayoutOrder < 100 then
+                        ch.LayoutOrder = ch.LayoutOrder * 10
+                    end
+                    if ch.Name == "Silent Aim_ToggleCard" then
+                        silentAimOrder = ch.LayoutOrder
+                    elseif ch.Name == "Aim Range_SliderCard" then
+                        oldAimRangeCard = ch
+                    end
+                end
+            end
+
+            -- Hide redundant bottom "Aim Range" bar so there is ONE clear master stud slider
+            if oldAimRangeCard then
+                oldAimRangeCard.Visible = false
+            end
+
+            local card = Instance.new("Frame")
+            card.Name                   = "Silent Aim Distance (Studs)_SliderCard"
+            card.LayoutOrder            = silentAimOrder + 5
+            card.Size                   = UDim2.new(1, 0, 0, 62)
+            card.BackgroundColor3       = Theme.CardBg
+            card.BackgroundTransparency = Theme.CardTrans
+            card.ZIndex                 = 13
+            card.Parent                 = combatPage
+
+            local cc = Instance.new("UICorner")
+            cc.CornerRadius = UDim.new(0, 9)
+            cc.Parent       = card
+
+            local cs = Instance.new("UIStroke")
+            cs.Color        = Theme.AccentCyan
+            cs.Thickness    = 1.15
+            cs.Transparency = 0.35
+            cs.Parent       = card
+
+            local titleLbl = Instance.new("TextLabel")
+            titleLbl.Position               = UDim2.new(0, 14, 0, 7)
+            titleLbl.Size                   = UDim2.new(1, -130, 0, 16)
+            titleLbl.BackgroundTransparency = 1
+            titleLbl.Font                   = Enum.Font.GothamBold
+            titleLbl.Text                   = "Silent Aim Distance (Studs)"
+            titleLbl.TextColor3             = Theme.TextPrimary
+            titleLbl.TextSize               = 12
+            titleLbl.TextXAlignment         = Enum.TextXAlignment.Left
+            titleLbl.ZIndex                 = 14
+            titleLbl.Parent                 = card
+
+            local valLbl = Instance.new("TextLabel")
+            valLbl.AnchorPoint            = Vector2.new(1, 0)
+            valLbl.Position               = UDim2.new(1, -14, 0, 7)
+            valLbl.Size                   = UDim2.fromOffset(104, 16)
+            valLbl.BackgroundTransparency = 1
+            valLbl.Font                   = Enum.Font.GothamBold
+            valLbl.Text                   = tostring(Config.AimRange) .. " studs"
+            valLbl.TextColor3             = Theme.AccentCyan
+            valLbl.TextSize               = 11
+            valLbl.TextXAlignment         = Enum.TextXAlignment.Right
+            valLbl.ZIndex                 = 14
+            valLbl.Parent                 = card
+
+            local minusBtn = Instance.new("TextButton")
+            minusBtn.Position         = UDim2.new(0, 14, 0, 31)
+            minusBtn.Size             = UDim2.fromOffset(22, 22)
+            minusBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 60)
+            minusBtn.Font             = Enum.Font.GothamBold
+            minusBtn.Text             = "-"
+            minusBtn.TextColor3       = Theme.TextPrimary
+            minusBtn.TextSize         = 14
+            minusBtn.ZIndex           = 15
+            minusBtn.Parent           = card
+
+            local mc = Instance.new("UICorner")
+            mc.CornerRadius = UDim.new(0, 5)
+            mc.Parent       = minusBtn
+
+            local plusBtn = Instance.new("TextButton")
+            plusBtn.AnchorPoint      = Vector2.new(1, 0)
+            plusBtn.Position         = UDim2.new(1, -14, 0, 31)
+            plusBtn.Size             = UDim2.fromOffset(22, 22)
+            plusBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 60)
+            plusBtn.Font             = Enum.Font.GothamBold
+            plusBtn.Text             = "+"
+            plusBtn.TextColor3       = Theme.TextPrimary
+            plusBtn.TextSize         = 14
+            plusBtn.ZIndex           = 15
+            plusBtn.Parent           = card
+
+            local pc = Instance.new("UICorner")
+            pc.CornerRadius = UDim.new(0, 5)
+            pc.Parent       = plusBtn
+
+            local track = Instance.new("Frame")
+            track.Position         = UDim2.new(0, 44, 0, 39)
+            track.Size             = UDim2.new(1, -88, 0, 6)
+            track.BackgroundColor3 = Theme.SliderTrack
+            track.ZIndex           = 14
+            track.Parent           = card
+
+            local tc = Instance.new("UICorner")
+            tc.CornerRadius = UDim.new(1, 0)
+            tc.Parent       = track
+
+            local initAlpha = math.clamp((Config.AimRange - MIN_STUDS) / (MAX_STUDS - MIN_STUDS), 0, 1)
+            local fill = Instance.new("Frame")
+            fill.Size             = UDim2.new(initAlpha, 0, 1, 0)
+            fill.BackgroundColor3 = Theme.SliderFill
+            fill.ZIndex           = 15
+            fill.Parent           = track
+
+            local fc = Instance.new("UICorner")
+            fc.CornerRadius = UDim.new(1, 0)
+            fc.Parent       = fill
+
+            local thumb = Instance.new("Frame")
+            thumb.AnchorPoint      = Vector2.new(0.5, 0.5)
+            thumb.Position         = UDim2.new(initAlpha, 0, 0.5, 0)
+            thumb.Size             = UDim2.fromOffset(15, 15)
+            thumb.BackgroundColor3 = Theme.SliderThumb
+            thumb.ZIndex           = 16
+            thumb.Parent           = track
+
+            local thc = Instance.new("UICorner")
+            thc.CornerRadius = UDim.new(1, 0)
+            thc.Parent       = thumb
+
+            local touchPad = Instance.new("TextButton")
+            touchPad.Position               = UDim2.new(0, 40, 0, 26)
+            touchPad.Size                   = UDim2.new(1, -80, 0, 32)
+            touchPad.BackgroundTransparency = 1
+            touchPad.AutoButtonColor        = false
+            touchPad.Text                   = ""
+            touchPad.ZIndex                 = 17
+            touchPad.Parent                 = card
+
+            local function SetAimStuds(newVal)
+                local snapped = math.clamp(math.floor((tonumber(newVal) or 900) / 10 + 0.5) * 10, MIN_STUDS, MAX_STUDS)
+                local alpha   = math.clamp((snapped - MIN_STUDS) / (MAX_STUDS - MIN_STUDS), 0, 1)
+                Config.AimRange = snapped
+                fill.Size       = UDim2.new(alpha, 0, 1, 0)
+                thumb.Position  = UDim2.new(alpha, 0, 0.5, 0)
+                valLbl.Text     = tostring(snapped) .. " studs"
+            end
+            UI.SetSilentAimStuds = SetAimStuds
+
+            local dragging = false
+            local function ApplyDragX(absX)
+                local w    = math.max(track.AbsoluteSize.X, 1)
+                local relX = math.clamp((absX - track.AbsolutePosition.X) / w, 0, 1)
+                SetAimStuds(MIN_STUDS + (MAX_STUDS - MIN_STUDS) * relX)
+            end
+
+            Core.TrackConn(touchPad.InputBegan:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    combatPage.ScrollingEnabled = false
+                    ApplyDragX(inp.Position.X)
+                end
+            end))
+            Core.TrackConn(UserInputService.InputChanged:Connect(function(inp)
+                if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                    ApplyDragX(inp.Position.X)
+                end
+            end))
+            Core.TrackConn(UserInputService.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    if dragging then
+                        dragging = false
+                        combatPage.ScrollingEnabled = true
+                    end
+                end
+            end))
+
+            Core.TrackConn(minusBtn.MouseButton1Click:Connect(function()
+                SetAimStuds((Config.AimRange or 900) - 50)
+            end))
+            Core.TrackConn(plusBtn.MouseButton1Click:Connect(function()
+                SetAimStuds((Config.AimRange or 900) + 50)
+            end))
+        end
+    end
+
+    -- ========================================================================
+    -- [16.2] STICKY TARGET ENGINE + SPAWN-GRACE SHIELD
+    -- Stops newly spawned NPCs / Players from stealing your lock or flipping the Red Line!
+    -- ========================================================================
+    local CharFirstSeen  = setmetatable({}, { __mode = "k" })
+    local StickyTarget   = nil
+    local StickyLastMode = Config.AimTarget or "Player"
+    local SPAWN_GRACE_S  = 1.25  -- Newly spawned enemies can't steal an active lock for 1.25s
+
+    -- Pre-stamp all currently existing NPCs & players as already mature
+    do
+        local oldTick = os.clock() - 10
+        local ef = Core.GetEnemiesFolder()
+        if ef then
+            for _, npc in ipairs(ef:GetChildren()) do
+                CharFirstSeen[npc] = oldTick
+            end
+            Core.TrackConn(ef.ChildAdded:Connect(function(npc)
+                CharFirstSeen[npc] = os.clock()
+            end))
+        end
+        local cf = Core.GetCharactersFolder()
+        if cf then
+            for _, ch in ipairs(cf:GetChildren()) do
+                CharFirstSeen[ch] = oldTick
+            end
+            Core.TrackConn(cf.ChildAdded:Connect(function(ch)
+                CharFirstSeen[ch] = os.clock()
+            end))
+        end
+    end
+
+    local function IsTargetSpawnInitialized(target, tChar, tHrp)
+        if not tChar or not tHrp then return false end
+        local p = tHrp.Position
+        if p.X ~= p.X or p.Y ~= p.Y or p.Z ~= p.Z then return false end
+        -- Ignore uninitialized Roblox origin spawns (0,0,0) and void spawns
+        if p.Magnitude < 2.5 or p.Y < -450 then return false end
+        if not Core.IsMobTarget(target) and tChar:FindFirstChildOfClass("ForceField") then
+            return false
+        end
+        return true
+    end
+
+    local function IsMatureEnoughToSteal(tChar, now)
+        local seen = CharFirstSeen[tChar]
+        if not seen then
+            CharFirstSeen[tChar] = now
+            return false
+        end
+        return (now - seen) >= SPAWN_GRACE_S
+    end
+
+    local function ValidateTargetInStuds(target, myPos, maxStuds, allowHysteresisBuffer)
+        if not target or target == LocalPlayer then return false, math.huge, nil, nil end
+        if target ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(target) then
+            return false, math.huge, nil, nil
+        end
+        if not Core.IsPlayerAlive(target) then return false, math.huge, nil, nil end
+        if not Core.IsMobTarget(target) and Core.IsPlayerAlliedOrTeammate(target) then
+            return false, math.huge, nil, nil
+        end
+        if target ~= State.ManualSelectedTarget and not Core.CanTargetPlayer(target) then
+            return false, math.huge, nil, nil
+        end
+
+        local tChar = Core.GetCharacter(target)
+        local tHrp  = Core.GetRootPart(target)
+        if not IsTargetSpawnInitialized(target, tChar, tHrp) then
+            return false, math.huge, nil, nil
+        end
+
+        local dist  = (tHrp.Position - myPos).Magnitude
+        local limit = maxStuds + (allowHysteresisBuffer and 14 or 0)
+        if dist > limit then
+            return false, dist, tChar, tHrp
+        end
+
+        return true, dist, tChar, tHrp
+    end
+
+    local function ScanAllValidTargets(myPos, maxStuds, requireFOV)
+        local aimMode = Config.AimTarget or "Player"
+        local bestFOV, distFOV = nil, maxStuds + 1
+        local bestAny, distAny = nil, maxStuds + 1
+
+        local function Consider(candidate)
+            local ok, d = ValidateTargetInStuds(candidate, myPos, maxStuds, false)
+            if not ok then return end
+            if d < distAny then
+                distAny = d
+                bestAny = candidate
+            end
+            if requireFOV then
+                local hrp = Core.GetRootPart(candidate)
+                if hrp and Core.IsWithinFOVCircle(hrp.Position) and d < distFOV then
+                    distFOV = d
+                    bestFOV = candidate
+                end
+            end
+        end
+
+        if aimMode == "Player" or aimMode == "Both" then
+            for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
+                Consider(plr)
+            end
+        end
+        if aimMode == "Mob" or aimMode == "Both" then
+            for _, mob in ipairs(Core.GetAllCandidateMobs()) do
+                if not State.BlacklistedTargets[mob] then
+                    Consider(mob)
+                end
+            end
+        end
+
+        return (requireFOV and bestFOV) or bestAny, (requireFOV and bestFOV and distFOV) or distAny
+    end
+
+    function Core.GetNearestTarget(maxRangeOverride)
+        if not State.IsLocalAlive then return nil end
+        local myHrp = Core.GetRootPart(LocalPlayer)
+        if not myHrp then return nil end
+
+        local myPos    = myHrp.Position
+        local maxStuds = maxRangeOverride or (Config.TPToTarget and math.max(Config.AimRange or 900, 1800) or math.clamp(tonumber(Config.AimRange) or 900, 50, 3000))
+
+        if State.ManualSelectedTarget then
+            local ok = ValidateTargetInStuds(State.ManualSelectedTarget, myPos, maxStuds, true)
+            if ok then return State.ManualSelectedTarget end
+        end
+
+        local curMode = Config.AimTarget or "Player"
+        if StickyLastMode ~= curMode then
+            StickyLastMode = curMode
+            StickyTarget   = nil
+        end
+
+        -- Keep current StickyTarget if still valid inside your stud limit (anti-spawn-whip!)
+        if StickyTarget then
+            local ok, curDist = ValidateTargetInStuds(StickyTarget, myPos, maxStuds, true)
+            if ok then
+                local cand, candDist = ScanAllValidTargets(myPos, maxStuds, false)
+                if cand and cand ~= StickyTarget then
+                    local candChar = Core.GetCharacter(cand)
+                    -- Only switch if a MATURE enemy jumps right in your face (< 42 studs AND < 45% distance)
+                    if candDist <= 42 and candDist < (curDist * 0.45) and IsMatureEnoughToSteal(candChar, os.clock()) then
+                        StickyTarget = cand
+                    end
+                end
+                return StickyTarget
+            else
+                StickyTarget = nil
+            end
+        end
+
+        local best = ScanAllValidTargets(myPos, maxStuds, false)
+        StickyTarget = best
+        return best
+    end
+
+    function Core.GetBestTarget()
+        if not State.IsLocalAlive then return nil end
+        local myHrp = Core.GetRootPart(LocalPlayer)
+        if not myHrp then return nil end
+
+        local myPos      = myHrp.Position
+        local maxStuds   = math.clamp(tonumber(Config.AimRange) or 900, 50, 3000)
+        local requireFOV = (Config.SilentAimMode == "FOV" and Config.ShowFOV)
+        local now        = os.clock()
+
+        local curMode = Config.AimTarget or "Player"
+        if StickyLastMode ~= curMode then
+            StickyLastMode = curMode
+            StickyTarget   = nil
+        end
+
+        if Config.TPToTarget then
+            local tpMax = math.max(maxStuds, 1800)
+            local st    = State.TPStickyTarget
+            if st and ValidateTargetInStuds(st, myPos, tpMax, true) then
+                StickyTarget = st
+                return st
+            end
+            local nxt = Core.GetNearestTarget(tpMax)
+            State.TPStickyTarget = nxt
+            StickyTarget         = nxt
+            return nxt
+        end
+
+        -- Priority 1: Manual Radar Target
+        if State.ManualSelectedTarget then
+            if ValidateTargetInStuds(State.ManualSelectedTarget, myPos, maxStuds, true) then
+                StickyTarget = State.ManualSelectedTarget
+                return State.ManualSelectedTarget
+            elseif not Core.IsPlayerAlive(State.ManualSelectedTarget) then
+                State.ManualSelectedTarget = nil
+            end
+        end
+
+        -- Priority 2: Camera Lock Target
+        if State.LockedTarget then
+            if ValidateTargetInStuds(State.LockedTarget, myPos, maxStuds, true) then
+                StickyTarget = State.LockedTarget
+                return State.LockedTarget
+            else
+                State.LockedTarget      = nil
+                State.CameraLockedPoint = nil
+            end
+        end
+
+        -- Priority 3: Sticky Active Target (NEVER whips away when a new NPC or player spawns!)
+        if StickyTarget then
+            local okSticky, curDist = ValidateTargetInStuds(StickyTarget, myPos, maxStuds, true)
+            if okSticky then
+                local bestCand, candDist = ScanAllValidTargets(myPos, maxStuds, requireFOV)
+                if bestCand and bestCand ~= StickyTarget then
+                    local candChar = Core.GetCharacter(bestCand)
+                    local stickyInFOV = true
+                    if requireFOV then
+                        local sHrp = Core.GetRootPart(StickyTarget)
+                        stickyInFOV = (sHrp ~= nil and Core.IsWithinFOVCircle(sHrp.Position))
+                    end
+
+                    -- Switch ONLY if:
+                    -- (A) FOV mode is active, sticky left FOV, and a MATURE target is inside FOV, OR
+                    -- (B) A MATURE enemy jumped right in your face (< 42 studs AND < 45% of sticky distance)
+                    if IsMatureEnoughToSteal(candChar, now) then
+                        if (requireFOV and not stickyInFOV) or (candDist <= 42 and candDist < (curDist * 0.45)) then
+                            StickyTarget = bestCand
+                        end
+                    end
+                end
+                return StickyTarget
+            else
+                StickyTarget = nil
+            end
+        end
+
+        local picked = ScanAllValidTargets(myPos, maxStuds, requireFOV)
+        StickyTarget = picked
+        return picked
+    end
+
+    -- Clear StickyTarget immediately when a target dies or is skipped
+    local origClearDead = Core.ClearDeadTargetImmediately
+    function Core.ClearDeadTargetImmediately(target)
+        if StickyTarget == target then
+            StickyTarget = nil
+        end
+        return origClearDead(target)
+    end
+
+    -- Respect exact stud slider on Fruit M1s too (no hidden 900-stud override!)
+    local prevRedirect = HookState.RedirectFn
+    HookState.RedirectFn = function(selfInst, method, args, n)
+        if selfInst and selfInst.Name == "LeftClickRemote" then
+            local now = os.clock()
+            SA_State.LastNonFActionTick    = now
+            SA_State.LastManualFruitM1Tick = now
+
+            if not HookState.Active or (HookState.HasCombatTool ~= true and not Config.CameraLock) then return false end
+            if not SilentAim.IsTargetValid() or Hooks.IsBypassedActionNow() then return false end
+            if not Config.CameraLock and not SilentCfg.AllowFruitM1 then return false end
+            if not Hooks.IsSilentHookReady(false, false) then return false end
+
+            local maxStuds = math.clamp(tonumber(Config.AimRange) or 900, 50, 3000)
+            if (tonumber(HookState.TargetDist) or math.huge) > (maxStuds + 14) then return false end
+
+            local aimPos = Hooks.GetAimPosForHook(false)
+            if not aimPos then return false end
+
+            local rootPos = (typeof(HookState.RootPos) == "Vector3" and HookState.RootPos ~= Vector3.zero) and HookState.RootPos or HookState.ShotOrigin
+            local aimDir  = aimPos - rootPos
+            if aimDir.Magnitude <= 0.01 then return false end
+            local aimUnit = aimDir.Unit
+
+            local a1 = args[1]
+            if typeof(a1) == "Vector3" then
+                local mag = a1.Magnitude
+                if mag >= 0.01 and mag <= 1.15 then
+                    args[1] = aimUnit
+                    return true
+                elseif mag > 1.15 and mag <= 350 and (a1 - rootPos).Magnitude > 900 then
+                    args[1] = aimUnit * mag
+                    return true
+                elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 25000 then
+                    args[1] = aimPos
+                    return true
+                end
+            elseif typeof(a1) == "CFrame" then
+                args[1] = CFrame.lookAt(a1.Position, aimPos)
+                return true
+            end
+            return false
+        end
+        if type(prevRedirect) == "function" then
+            return prevRedirect(selfInst, method, args, n)
+        end
+        return false
+    end
+
+    -- ========================================================================
+    -- [16.3] UNBREAKABLE SMOOTH RED LINE (TERRAIN-ANCHORED, DISTANCE-SCALED, ZERO DISAPPEAR)
+    -- - Adornee = Workspace.Terrain (NEVER frustum-culled in Lock View / close zoom!)
+    -- - Dynamic thickness (0.08 -> 0.36 studs) so it stays bright even at 2500+ studs!
+    -- - Runs every single frame at Camera + 3 and auto-reacquires instantly on death!
+    -- ========================================================================
+    do
+        local sphereAdorn = VisualsFolder:FindFirstChild("BFTargetSphere")
+        local lineAdorn   = VisualsFolder:FindFirstChild("BFTargetLine")
+        if not lineAdorn then
+            lineAdorn              = Instance.new("BoxHandleAdornment")
+            lineAdorn.Name         = "BFTargetLine"
+            lineAdorn.Color3       = Theme.VisualRed
+            lineAdorn.Transparency = 0.02
+            lineAdorn.AlwaysOnTop  = true
+            lineAdorn.ZIndex       = 6
+            lineAdorn.Visible      = false
+            lineAdorn.Parent       = VisualsFolder
+        end
+
+        local oldBeam = WorldVisualsFolder:FindFirstChild("BFRedBeam")
+        if oldBeam then oldBeam.Enabled = false end
+
+        function Visuals.UpdateTargetVisualizers(targetObj)
+            if oldBeam and oldBeam.Enabled then oldBeam.Enabled = false end
+
+            if State.GuiHiddenByChat or not State.IsLocalAlive then
+                if sphereAdorn then sphereAdorn.Visible = false end
+                lineAdorn.Visible = false
+                return
+            end
+
+            local myHrp = Core.GetRootPart(LocalPlayer)
+            if not myHrp then
+                if sphereAdorn then sphereAdorn.Visible = false end
+                lineAdorn.Visible = false
+                return
+            end
+
+            local maxStuds = Config.TPToTarget and math.max(Config.AimRange or 900, 1800) or math.clamp(tonumber(Config.AimRange) or 900, 50, 3000)
+
+            -- Auto-heal target on the exact same frame so the Red Line NEVER blinks out!
+            if not targetObj or not ValidateTargetInStuds(targetObj, myHrp.Position, maxStuds, true) then
+                targetObj              = Core.GetBestTarget()
+                State.VisualLineTarget = targetObj
+                State.CurrentTarget    = targetObj
+            end
+
+            local tChar = targetObj and Core.GetCharacter(targetObj)
+            local tHrp  = targetObj and Core.GetRootPart(targetObj)
+            local tHum  = targetObj and Core.GetHumanoid(targetObj)
+
+            if not tChar or not tHrp or not tHum or tHum.Health <= 0.5 then
+                if sphereAdorn then sphereAdorn.Visible = false; sphereAdorn.Adornee = nil end
+                lineAdorn.Visible = false
+                lineAdorn.Adornee = nil
+                return
+            end
+
+            if sphereAdorn then
+                if Config.DrawSphere then
+                    sphereAdorn.Adornee = tHrp
+                    sphereAdorn.Visible = true
+                else
+                    sphereAdorn.Visible = false
+                end
+            end
+
+            if Config.DrawRedLine then
+                local startPos = myHrp.Position
+                local endPos   = tHrp.Position
+                local delta    = endPos - startPos
+                local dist     = delta.Magnitude
+                if dist > 0.1 then
+                    local unitD = delta / dist
+                    local upVec = (math.abs(unitD.Y) > 0.99) and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
+                    local thick = math.clamp(0.08 + (dist * 0.00045), 0.08, 0.36)
+
+                    lineAdorn.Adornee      = Workspace.Terrain
+                    lineAdorn.Color3       = Theme.VisualRed
+                    lineAdorn.Transparency = 0.02
+                    lineAdorn.AlwaysOnTop  = true
+                    lineAdorn.Size         = Vector3.new(thick, thick, dist)
+                    lineAdorn.CFrame       = CFrame.lookAt(startPos, endPos, upVec) * CFrame.new(0, 0, -dist * 0.5)
+                    lineAdorn.Visible      = true
+                else
+                    lineAdorn.Visible = false
+                end
+            else
+                lineAdorn.Visible = false
+            end
+        end
+        Core.UpdateTargetVisualizers = Visuals.UpdateTargetVisualizers
+
+        pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
+        RunService:BindToRenderStep("BloxFruitPvpRedLine", Enum.RenderPriority.Camera.Value + 3, function()
+            if not State.Running then
+                pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
+                return
+            end
+            pcall(Visuals.UpdateTargetVisualizers, State.VisualLineTarget)
+        end)
+
+        Session.OnStop(function()
+            pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
+        end)
+    end
+
+    if UI.Notify then
+        UI.Notify("Studs & Red Line [OK]", "Silent Aim Distance bar added + Sticky Red Line locked!", 2.6)
+    end
+end
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 16 END: SILENT AIM STUDS SLIDER + STICKY RED LINE] <<<<<<<<<<<<<<<<<<<<
