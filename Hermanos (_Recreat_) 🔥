@@ -1,6 +1,6 @@
 --!nocheck
 -- ============================================================================
--- [PART 1 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 1 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 1] -> [SECTION 5]
 -- ============================================================================
 
@@ -93,6 +93,8 @@ pcall(function()
     RunService:UnbindFromRenderStep("BloxFruitPvpCameraGuard")
     RunService:UnbindFromRenderStep("BloxFruitPvpSkillRotate")
     RunService:UnbindFromRenderStep("BloxFruitPvpCamLock")
+    RunService:UnbindFromRenderStep("BloxFruitPvpRedLine")
+    RunService:UnbindFromRenderStep("BloxFruitPvpRedLineSmooth")
     RunService:UnbindFromRenderStep("HermanosSilentRotation")
 end)
 
@@ -210,7 +212,7 @@ local Theme = {
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 2 END: LUCIDE ICONS & DARK GLASS THEME] <<<<<<<<<<<<<<<<<<<<
 
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 3 START: CONFIG (v12.1), SUBSYSTEM TABLES & STATE] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 3 START: CONFIG (v13), SUBSYSTEM TABLES & STATE] >>>>>>>>>>>>>>>>>>>>
 getgenv().script_mode = getgenv().script_mode or "PVP"
 
 local DefaultConfig = {
@@ -247,7 +249,7 @@ local DefaultConfig = {
     SoruSilentRange      = 110,
     SoruSilent           = false,
     AttackAura           = false,
-    FastAttackDelay      = 0.055,
+    FastAttackDelay      = 0.065,
     TeleportBehideRange  = 250,
     TeleportBehideTarget = false,
     TeleportOffsetZ      = 3.8,
@@ -305,8 +307,8 @@ for k, v in pairs(DefaultConfig) do
 end
 
 local ConfigFolderName = "BloxFruitPvp_Config"
-local ConfigFileName   = ConfigFolderName .. "/BloxFruit_PVP_Fixed_v12.json"
-local LegacyConfigFile = ConfigFolderName .. "/BloxFruit_PVP_Fixed_v11.json"
+local ConfigFileName   = ConfigFolderName .. "/BloxFruit_PVP_v13.json"
+local LegacyConfigFile = ConfigFolderName .. "/BloxFruit_PVP_Fixed_v12.json"
 
 local State = {
     Running                = true,
@@ -491,7 +493,7 @@ function Core.LoadConfiguration()
         Config.AutoSafeAltitude    = 420
         Config.AutoSafeTweenSpeed  = 305
         Config.AttackAuraRadius    = math.clamp(tonumber(Config.AttackAuraRadius) or 60, 20, 62)
-        Config.FastAttackDelay     = math.clamp(tonumber(Config.FastAttackDelay) or 0.055, 0.035, 0.25)
+        Config.FastAttackDelay     = math.clamp(tonumber(Config.FastAttackDelay) or 0.065, 0.045, 0.25)
         Config.TPSquareRadius      = 48
         Config.TPSquareInterval    = 1.0
         Config.TeleportOffsetZ     = 3.8
@@ -504,7 +506,7 @@ function Core.LoadConfiguration()
 end
 
 State.LoadedFromSave = Core.LoadConfiguration()
--- <<<<<<<<<<<<<<<<<<<< [SECTION 3 END: CONFIG (v12.1), SUBSYSTEM TABLES & STATE] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 3 END: CONFIG (v13), SUBSYSTEM TABLES & STATE] <<<<<<<<<<<<<<<<<<<<
 
 
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 4 START: PORTAL VECTORS & TIGHT SAFEZONES] >>>>>>>>>>>>>>>>>>>>
@@ -595,7 +597,6 @@ do
         return pGui:FindFirstChild("Main") or pGui:FindFirstChild("Main (minimal)")
     end
 
-    -- Dynamic Remote Resolver (auto-recovers if Blox Fruits shifts remote containers)
     function Core.ResolveCombatNet(force)
         if not force
             and State.CommF_ and State.CommF_.Parent
@@ -976,7 +977,7 @@ do
         return bestPos
     end
 
-    -- Auto Safe Sky Escape (Upgraded by Section 7's Hermanos Chaser Escalator)
+    -- Auto Safe Sky Escape (Upgraded by Section 7's Chaser Escalator)
     function Core.ShouldTriggerAutoSafeNow(curHp, maxHp)
         if not Config.AutoSafeMode or State.AutoSafeActive or AntiHacker.Active or not State.IsLocalAlive then
             return false
@@ -1200,7 +1201,6 @@ do
         return ReusableIgnoreList
     end
 
-    -- Intentionally no-op: never mutate enemy CFrame client-side (prevents server hitbox desync)
     function Core.PreventTargetWallKnockback() end
 
     function Core.GetActivePortalMap()
@@ -1298,7 +1298,6 @@ do
         if wasActive and SilentAim.Clear then SilentAim.Clear() end
     end
 
-    -- Live SafeZones Priority (Workspace._WorldOrigin.SafeZones first -> Sea fallbacks second)
     function Core.IsPositionInSafeZone(pos)
         if not pos then return false end
 
@@ -1395,7 +1394,7 @@ do
         return false
     end
 
-    -- Live Mob Damage Telemetry (Feeds future-proof F-move auto-learning in Part 4)
+    -- Live Mob Damage Telemetry (Feeds Part 4's future-proof F-move auto-learner)
     local function HookMobDamageObserver(npc)
         if not npc or not npc:IsA("Model") then return end
         task.spawn(function()
@@ -1948,10 +1947,7 @@ do
         local aimMode  = Config.AimTarget or "Player"
         local maxRange = maxRangeOverride or (Config.TPToTarget and math.max(Config.AimRange or 900, 1800) or (Config.AimRange or 900))
 
-        if State.ManualSelectedTarget
-            and Core.IsTargetAllowedByAimMode(State.ManualSelectedTarget)
-            and Core.IsPlayerAlive(State.ManualSelectedTarget)
-        then
+        if State.ManualSelectedTarget and Core.IsPlayerAlive(State.ManualSelectedTarget) then
             if Config.TPToTarget or Core.CanTargetPlayer(State.ManualSelectedTarget) then
                 local mHrp = Core.GetRootPart(State.ManualSelectedTarget)
                 if not maxRangeOverride or (mHrp and (myPos - mHrp.Position).Magnitude <= maxRangeOverride) then
@@ -1975,13 +1971,12 @@ do
         end
 
         if aimMode == "Mob" or aimMode == "Both" then
-            local mobLimit = Config.TPToTarget and maxRange or math.min(maxRange, 600)
             for _, mob in ipairs(Core.GetAllCandidateMobs()) do
                 if not State.BlacklistedTargets[mob] then
                     local mHrp = Core.GetRootPart(mob)
                     if mHrp then
                         local d = (myPos - mHrp.Position).Magnitude
-                        if d <= mobLimit and d < bestDist then bestDist = d; bestTarget = mob end
+                        if d <= maxRange and d < bestDist then bestDist = d; bestTarget = mob end
                     end
                 end
             end
@@ -1989,6 +1984,7 @@ do
         return bestTarget
     end
 
+    -- Full-Range Target Resolver: Radar Manual Target -> Camera Lock Target -> FOV Target -> Exact Red-Line Nearest Target
     function Core.GetBestTarget()
         if not State.IsLocalAlive then return nil end
         local myHrp = Core.GetRootPart(LocalPlayer)
@@ -2000,13 +1996,12 @@ do
 
         if Config.TPToTarget then
             local sticky = State.TPStickyTarget
-            if sticky and Core.IsTargetAllowedByAimMode(sticky) and Core.IsPlayerAlive(sticky) then
-                if Core.CanTargetPlayer(sticky) or sticky == State.ManualSelectedTarget then return sticky end
+            if sticky and Core.IsPlayerAlive(sticky) and (sticky == State.ManualSelectedTarget or (Core.IsTargetAllowedByAimMode(sticky) and Core.CanTargetPlayer(sticky))) then
+                return sticky
             end
             local nextTP = (State.VisualLineTarget
-                and Core.IsTargetAllowedByAimMode(State.VisualLineTarget)
                 and Core.IsPlayerAlive(State.VisualLineTarget)
-                and Core.CanTargetPlayer(State.VisualLineTarget))
+                and (State.VisualLineTarget == State.ManualSelectedTarget or (Core.IsTargetAllowedByAimMode(State.VisualLineTarget) and Core.CanTargetPlayer(State.VisualLineTarget))))
                 and State.VisualLineTarget
                 or Core.GetNearestTarget()
             State.TPStickyTarget = nextTP
@@ -2014,22 +2009,23 @@ do
         end
 
         if State.ManualSelectedTarget then
-            if Core.IsTargetAllowedByAimMode(State.ManualSelectedTarget) and Core.IsPlayerAlive(State.ManualSelectedTarget) then
+            if Core.IsPlayerAlive(State.ManualSelectedTarget) then
                 local canHitManual, st = Core.CanTargetPlayer(State.ManualSelectedTarget)
                 if canHitManual and st ~= "Disable Pvp" then
                     local mHrp = Core.GetRootPart(State.ManualSelectedTarget)
-                    if mHrp and (myPos - mHrp.Position).Magnitude <= maxRange then return State.ManualSelectedTarget end
+                    if mHrp and (myPos - mHrp.Position).Magnitude <= maxRange then
+                        return State.ManualSelectedTarget
+                    end
                 end
-            elseif not Core.IsPlayerAlive(State.ManualSelectedTarget) then
+            else
                 State.ManualSelectedTarget = nil
             end
         end
 
         if State.LockedTarget then
             if Core.IsTargetAllowedByAimMode(State.LockedTarget) and Core.IsPlayerAlive(State.LockedTarget) and Core.CanTargetPlayer(State.LockedTarget) then
-                local tHrp  = Core.GetRootPart(State.LockedTarget)
-                local limit = Core.IsMobTarget(State.LockedTarget) and math.min(maxRange, 600) or maxRange
-                if tHrp and (myPos - tHrp.Position).Magnitude <= limit then return State.LockedTarget end
+                local tHrp = Core.GetRootPart(State.LockedTarget)
+                if tHrp and (myPos - tHrp.Position).Magnitude <= maxRange then return State.LockedTarget end
             end
             State.LockedTarget      = nil
             State.CameraLockedPoint = nil
@@ -2054,13 +2050,12 @@ do
         end
 
         if aimMode == "Mob" or aimMode == "Both" then
-            local mobLimit = math.min(maxRange, 600)
             for _, mob in ipairs(Core.GetAllCandidateMobs()) do
                 if not State.BlacklistedTargets[mob] then
                     local mHrp = Core.GetRootPart(mob)
                     if mHrp then
                         local d = (myPos - mHrp.Position).Magnitude
-                        if d <= mobLimit then
+                        if d <= maxRange then
                             if d < distAny then distAny = d; bestAny = mob end
                             if Core.IsWithinFOVCircle(mHrp.Position) and d < distFOV then distFOV = d; bestFOV = mob end
                         end
@@ -2069,7 +2064,7 @@ do
             end
         end
 
-        return requireFOV and bestFOV or bestAny
+        return (requireFOV and bestFOV) or bestAny
     end
 
     function Core.ExecuteServerHop()
@@ -2092,7 +2087,7 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 5 END: DYNAMIC CORE ENGINE] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 2 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 2 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 6] -> [SECTION 8]
 -- (Glass Overlays, /e newgui Radar + Auto Safe Escalator, Ignore Friends, 6-Tab UI)
 -- ============================================================================
@@ -2437,7 +2432,7 @@ do
                 end
 
                 local lineOk   = (State.VisualLineTarget and Core.IsTargetAllowedByAimMode(State.VisualLineTarget) and Core.IsPlayerAlive(State.VisualLineTarget))
-                local manualOk = (State.ManualSelectedTarget and Core.IsTargetAllowedByAimMode(State.ManualSelectedTarget) and Core.IsPlayerAlive(State.ManualSelectedTarget))
+                local manualOk = (State.ManualSelectedTarget and Core.IsPlayerAlive(State.ManualSelectedTarget))
                 State.LockedTarget = (manualOk and State.ManualSelectedTarget) or (lineOk and State.VisualLineTarget) or Core.GetNearestTarget()
 
                 if State.LockedTarget and Core.IsPlayerAlive(State.LockedTarget) then
@@ -2493,7 +2488,7 @@ do
             end
 
             if enabled then
-                local manualOk = (State.ManualSelectedTarget and Core.IsTargetAllowedByAimMode(State.ManualSelectedTarget) and Core.IsPlayerAlive(State.ManualSelectedTarget))
+                local manualOk = (State.ManualSelectedTarget and Core.IsPlayerAlive(State.ManualSelectedTarget))
                 local lineOk   = (State.VisualLineTarget and Core.IsTargetAllowedByAimMode(State.VisualLineTarget) and Core.IsPlayerAlive(State.VisualLineTarget) and Core.CanTargetPlayer(State.VisualLineTarget))
                 local chosen   = (manualOk and State.ManualSelectedTarget) or (lineOk and State.VisualLineTarget) or Core.GetNearestTarget()
 
@@ -3511,7 +3506,6 @@ do
         )
     end))
 
-    -- Lock MasterScroll while thumb-dragging HP bar
     do
         local hpDragging = false
         local function ApplyHPBarPoint(absX)
@@ -3543,7 +3537,6 @@ do
         end))
     end
 
-    -- Viewport-Clamped LocatorWindow Header Drag
     do
         local lDrag, lStart, lPos = false, nil, nil
         Core.TrackConn(G.LocHeader.InputBegan:Connect(function(input)
@@ -3565,7 +3558,6 @@ do
         end))
     end
 
-    -- Minimized Side Pill Drag & Expand
     do
         local sbDrag, sbStart, sbPos, sbMoved = false, nil, nil, false
         Core.TrackConn(G.LocatorSideBox.InputBegan:Connect(function(input)
@@ -5890,14 +5882,14 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 8 END: 6-TAB GLASS WINDOW, CLOSE/RESUME MODAL & CLEAN /cmds] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 3 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
--- Sections: [SECTION 9]   360° Visualizers & 7-Layer Ken ESP
---           [SECTION 10A] Independent 360° Attack Aura (Update 31 / Venom / Dragon Ready)
---           [SECTION 10B] Fixed Red-Line Silent Soru (Native Soru Isolation) & Infinite Soru
---           [SECTION 11]  Isolated Movement-Only Anti-Stun (Flight-Safe)
+-- [PART 3 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
+-- Sections: [SECTION 9]   Smooth HRP-Welded Red Line, Sphere & 7-Layer Ken ESP
+--           [SECTION 10A] Independent 360° Attack Aura (Fruit-M1 & Particle Safe)
+--           [SECTION 10B] Red-Line Silent Soru (Native Isolation) & Infinite Soru
+--           [SECTION 11]  Isolated Movement-Only Anti-Stun (Flight & Air-Jump Safe)
 -- ============================================================================
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 9 START: 360° VISUALIZERS & 7-LAYER KEN ESP] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 9 START: SMOOTH HRP-WELDED VISUALIZERS & 7-LAYER KEN ESP] >>>>>>>>>>>>>>>>>>>>
 do
     local TargetSphereAdorn = Instance.new("SphereHandleAdornment")
     TargetSphereAdorn.Name         = "BFTargetSphere"
@@ -5909,63 +5901,25 @@ do
     TargetSphereAdorn.Visible      = false
     TargetSphereAdorn.Parent       = VisualsFolder
 
+    -- Single HRP-welded adornment: moves in lockstep with your character every frame (zero TP / zero vibration)
     local TargetLineAdorn = Instance.new("BoxHandleAdornment")
     TargetLineAdorn.Name         = "BFTargetLine"
     TargetLineAdorn.Color3       = Theme.VisualRed
-    TargetLineAdorn.Transparency = 0.05
+    TargetLineAdorn.Transparency = 0.04
     TargetLineAdorn.AlwaysOnTop  = true
     TargetLineAdorn.ZIndex       = 6
     TargetLineAdorn.Visible      = false
     TargetLineAdorn.Parent       = VisualsFolder
 
-    local BeamAnchorStart = Instance.new("Part")
-    BeamAnchorStart.Name         = "BFBeamStart"
-    BeamAnchorStart.Size         = Vector3.new(0.05, 0.05, 0.05)
-    BeamAnchorStart.Transparency = 1
-    BeamAnchorStart.Anchored     = true
-    BeamAnchorStart.CanCollide   = false
-    BeamAnchorStart.CanQuery     = false
-    BeamAnchorStart.CanTouch     = false
-    BeamAnchorStart.Parent       = WorldVisualsFolder
-
-    local BeamAnchorEnd = Instance.new("Part")
-    BeamAnchorEnd.Name         = "BFBeamEnd"
-    BeamAnchorEnd.Size         = Vector3.new(0.05, 0.05, 0.05)
-    BeamAnchorEnd.Transparency = 1
-    BeamAnchorEnd.Anchored     = true
-    BeamAnchorEnd.CanCollide   = false
-    BeamAnchorEnd.CanQuery     = false
-    BeamAnchorEnd.CanTouch     = false
-    BeamAnchorEnd.Parent       = WorldVisualsFolder
-
-    local BeamAttach0 = Instance.new("Attachment")
-    BeamAttach0.Parent = BeamAnchorStart
-    local BeamAttach1 = Instance.new("Attachment")
-    BeamAttach1.Parent = BeamAnchorEnd
-
-    local TargetRedBeam = Instance.new("Beam")
-    TargetRedBeam.Name           = "BFRedBeam"
-    TargetRedBeam.Color          = ColorSequence.new(Theme.VisualRed)
-    TargetRedBeam.Width0         = 0.07
-    TargetRedBeam.Width1         = 0.07
-    TargetRedBeam.FaceCamera     = true
-    TargetRedBeam.LightInfluence = 0
-    TargetRedBeam.Transparency   = NumberSequence.new(0.02)
-    TargetRedBeam.Attachment0    = BeamAttach0
-    TargetRedBeam.Attachment1    = BeamAttach1
-    TargetRedBeam.Enabled        = false
-    TargetRedBeam.Parent         = WorldVisualsFolder
-
     function Visuals.UpdateTargetVisualizers(targetObj)
         if State.GuiHiddenByChat or not State.IsLocalAlive then
             TargetSphereAdorn.Visible = false
             TargetLineAdorn.Visible   = false
-            TargetRedBeam.Enabled     = false
             return
         end
 
         if targetObj then
-            if not Core.IsTargetAllowedByAimMode(targetObj) then
+            if targetObj ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(targetObj) then
                 targetObj = nil
             elseif not Core.IsMobTarget(targetObj) and Core.IsPlayerAlliedOrTeammate(targetObj) then
                 targetObj = nil
@@ -5982,12 +5936,7 @@ do
             TargetSphereAdorn.Adornee = nil
             TargetLineAdorn.Visible   = false
             TargetLineAdorn.Adornee   = nil
-            TargetRedBeam.Enabled     = false
             return
-        end
-
-        if not WorldVisualsFolder.Parent then
-            WorldVisualsFolder.Parent = Workspace
         end
 
         if Config.DrawSphere then
@@ -5998,24 +5947,20 @@ do
         end
 
         if Config.DrawRedLine then
-            local myPos              = myHrp.Position
-            local tPos               = tHrp.Position
-            BeamAnchorStart.Position = myPos
-            BeamAnchorEnd.Position   = tPos
-            TargetRedBeam.Enabled    = true
-
-            local dist = (myPos - tPos).Magnitude
+            local localEnd = myHrp.CFrame:PointToObjectSpace(tHrp.Position)
+            local dist     = localEnd.Magnitude
             if dist > 0.05 then
-                TargetLineAdorn.Adornee = Workspace.Terrain or BeamAnchorStart
-                TargetLineAdorn.Size    = Vector3.new(0.05, 0.05, dist)
-                TargetLineAdorn.CFrame  = CFrame.lookAt(myPos, tPos) * CFrame.new(0, 0, -dist * 0.5)
+                local unitLocal = localEnd / dist
+                local upVec     = (math.abs(unitLocal.Y) > 0.99) and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
+                TargetLineAdorn.Adornee = myHrp
+                TargetLineAdorn.Size    = Vector3.new(0.06, 0.06, dist)
+                TargetLineAdorn.CFrame  = CFrame.lookAt(Vector3.zero, localEnd, upVec) * CFrame.new(0, 0, -dist * 0.5)
                 TargetLineAdorn.Visible = true
             else
                 TargetLineAdorn.Visible = false
             end
         else
             TargetLineAdorn.Visible = false
-            TargetRedBeam.Enabled   = false
         end
     end
     Core.UpdateTargetVisualizers = Visuals.UpdateTargetVisualizers
@@ -6059,7 +6004,7 @@ do
         local targetObj = State.VisualLineTarget
         if not anyEspActive
             or not targetObj
-            or not Core.IsTargetAllowedByAimMode(targetObj)
+            or (targetObj ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(targetObj))
             or (not Core.IsMobTarget(targetObj) and Core.IsPlayerAlliedOrTeammate(targetObj))
             or not Core.IsPlayerAlive(targetObj)
         then
@@ -6156,11 +6101,12 @@ do
     getgenv().__BFVisualStop = function()
         TargetSphereAdorn.Visible  = false
         TargetLineAdorn.Visible    = false
-        TargetRedBeam.Enabled      = false
         SingleESPBillboard.Enabled = false
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 9 END: 360° VISUALIZERS & 7-LAYER KEN ESP] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 9 END: SMOOTH HRP-WELDED VISUALIZERS & 7-LAYER KEN ESP] <<<<<<<<<<<<<<<<<<<<
+
+
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 10A START: INDEPENDENT 360° ATTACK AURA (FRUIT-M1-SAFE)] >>>>>>>>>>>>>>>>>>>>
 do
     Aura.RegAttack        = nil
@@ -6491,13 +6437,13 @@ do
             pcall(function() NetHitAuth.Remote:FireServer(unpack(obfArgs, 1, 6)) end)
         end
 
-        -- Fruit M1 LeftClickRemote: throttled cleanly (0.38s), 2 args ONLY (no particle flood!),
-        -- and yields whenever you manually click M1 so Venom / Dragon / Fruit combos never jam.
+        -- Fruit M1 LeftClickRemote: cleanly throttled (0.40s), 2 args ONLY (zero particle flood),
+        -- and yields whenever you manually click M1 so Venom / Dragon / Fruit combos stay smooth.
         local now = os.clock()
         local manualM1Recent = SilentAim and SilentAim.State
-            and (now - (SilentAim.State.LastManualFruitM1Tick or 0)) < 0.75
+            and (now - (SilentAim.State.LastManualFruitM1Tick or 0)) < 0.85
 
-        if not manualM1Recent and (now - (Aura.LastFruitM1Tick or 0)) >= 0.38 then
+        if not manualM1Recent and (now - (Aura.LastFruitM1Tick or 0)) >= 0.40 then
             local leftClickRemote = FindFruitLeftClickRemote(myChar, equippedTool)
             if leftClickRemote then
                 Aura.LastFruitM1Tick = now
@@ -6509,7 +6455,7 @@ do
             end
         end
 
-        -- Never mutate CombatFramework combo state while holding a Fruit (prevents Fruit M1 combo lock)
+        -- Never mutate CombatFramework combo state on Fruits (prevents M1 combo stall)
         if not isFruitWeapon then
             local ac = Aura.ActiveController or Core.GetCombatActiveController()
             if ac then
@@ -6530,7 +6476,9 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 10A END: INDEPENDENT 360° ATTACK AURA (FRUIT-M1-SAFE)] <<<<<<<<<<<<<<<<<<<<
--- >>>>>>>>>>>>>>>>>>>> [SECTION 10B START: FIXED RED-LINE SILENT SORU & INFINITE SORU] >>>>>>>>>>>>>>>>>>>>
+
+
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 10B START: RED-LINE SILENT SORU (NATIVE ISOLATION) & INFINITE SORU] >>>>>>>>>>>>>>>>>>>>
 do
     Soru.CachedChar       = nil
     Soru.CachedTables     = setmetatable({}, { __mode = "k" })
@@ -6594,7 +6542,10 @@ do
     end
 
     local function IsSoruTargetAllowed(t)
-        if not t or not Core.IsTargetAllowedByAimMode(t) or not Core.IsPlayerAlive(t) then
+        if not t or not Core.IsPlayerAlive(t) then
+            return false
+        end
+        if t ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(t) then
             return false
         end
         if not Core.IsMobTarget(t) and Core.IsPlayerAlliedOrTeammate(t) then
@@ -6684,9 +6635,9 @@ do
     end
 
     function Soru.TryRedirect(originOverride, alreadyJumped)
-        -- Always isolate Silent Aim hooks whenever Soru triggers (even when SoruSilent is OFF)
+        -- Always isolate Silent Aim hooks whenever Flash Step triggers (even when SoruSilent is OFF)
         if SilentAim and SilentAim.MarkSoruPressed then
-            SilentAim.MarkSoruPressed(0.55)
+            SilentAim.MarkSoruPressed(0.65)
         end
 
         if not Config.SoruSilent or not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active or Config.TPToTarget then
@@ -6741,13 +6692,13 @@ do
     end
     Core.TrySilentSoruRedirect = Soru.TryRedirect
 
-    -- PC Key Isolation (Guarantees native R Flash Step is never hijacked by Silent Aim when SoruSilent is OFF)
+    -- PC Key Isolation (Native R Flash Step is NEVER hijacked when SoruSilent is OFF)
     Core.TrackConn(UserInputService.InputBegan:Connect(function(input, gp)
         if not State.Running or gp then return end
         if input.KeyCode == Enum.KeyCode.R or (Config.Key_SoruSilent and input.KeyCode == Config.Key_SoruSilent) then
             Soru.LastSignalTick = os.clock()
             if SilentAim and SilentAim.MarkSoruPressed then
-                SilentAim.MarkSoruPressed(0.55)
+                SilentAim.MarkSoruPressed(0.65)
             end
             if Config.InfiniteSoru then Soru.PatchInfiniteSoruGC(false) end
             if Config.SoruSilent then Soru.TryRedirect(nil, false) end
@@ -6768,6 +6719,12 @@ do
         local bn = string.lower(btn.Name or "")
         if string.find(bn, "soru", 1, true) or string.find(bn, "flash", 1, true) then
             return true
+        end
+        if btn.Parent and btn.Parent ~= game then
+            local pn = string.lower(btn.Parent.Name or "")
+            if string.find(pn, "soru", 1, true) or string.find(pn, "flash", 1, true) then
+                return true
+            end
         end
         if btn:IsA("TextButton") then
             local bt = string.lower(btn.Text or "")
@@ -6794,7 +6751,7 @@ do
             if not State.Running then return end
             Soru.LastSignalTick = os.clock()
             if SilentAim and SilentAim.MarkSoruPressed then
-                SilentAim.MarkSoruPressed(0.55)
+                SilentAim.MarkSoruPressed(0.65)
             end
             if Config.InfiniteSoru then Soru.PatchInfiniteSoruGC(false) end
             if Config.SoruSilent then Soru.TryRedirect(nil, false) end
@@ -6870,7 +6827,6 @@ do
         end))
     end)
 
-    -- Character Soru/Flashstep FX & Sound Watcher (Always isolates Silent Aim even when Soru Silent is OFF)
     function Soru.AttachCharacter(char)
         ClearSoruCharConns()
         Soru.TrackedChar = char
@@ -6888,7 +6844,7 @@ do
                 if string.find(low, "soru", 1, true) or string.find(low, "flashstep", 1, true) then
                     Soru.LastSignalTick = os.clock()
                     if SilentAim and SilentAim.MarkSoruPressed then
-                        SilentAim.MarkSoruPressed(0.50)
+                        SilentAim.MarkSoruPressed(0.60)
                     end
                     if Config.SoruSilent and not State.AutoSafeActive and not AntiHacker.Active and not Config.TPToTarget then
                         Soru.TryRedirect(Soru.LastHrpPos or hrp.Position, true)
@@ -7019,10 +6975,10 @@ do
         Soru.LastHrpPos = nil
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 10B END: FIXED RED-LINE SILENT SORU & INFINITE SORU] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 10B END: RED-LINE SILENT SORU & INFINITE SORU] <<<<<<<<<<<<<<<<<<<<
 
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 11 START: ISOLATED MOVEMENT-ONLY ANTI-STUN (FLIGHT-SAFE)] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 11 START: ISOLATED MOVEMENT-ONLY ANTI-STUN (FLIGHT & AIR-JUMP SAFE)] >>>>>>>>>>>>>>>>>>>>
 do
     local MIN_SLIDE_SPEED      = 18.5
     local MAX_SLIDE_SPEED      = 44.0
@@ -7107,17 +7063,6 @@ do
     function Core.IsLocalStunned()
         return AntiStun.IsStunned == true
     end
-
-    task.defer(function()
-        if not State.Running then return end
-        if SilentAim and type(SilentAim.AlignSkillToTarget) == "function" then
-            local origAlign = SilentAim.AlignSkillToTarget
-            SilentAim.AlignSkillToTarget = function(...)
-                if Config.AntiStun and AntiStun.IsStunned then return end
-                return origAlign(...)
-            end
-        end
-    end)
 
     local function EnsureControlModule()
         if AntiStun.ControlModule ~= nil or AntiStun.ControlLoadAttempted then
@@ -7644,9 +7589,9 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 11 END: ISOLATED MOVEMENT-ONLY ANTI-STUN] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 4 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 4 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 12A] Silent Aim Core ([12.1] -> [12.7])
--- (5-Layer Future-Proof F-Move Damage Detector, Update 31 Ballistics, Tracker & Air Predictor)
+-- (5-Layer Automatic F-Move Detector, Update 31 Ballistics, Tracker & 3D Predictor)
 -- ============================================================================
 
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 12A START: SILENT AIM CORE, 5-LAYER F-MOVE DETECTOR, BALLISTICS & PREDICTOR] >>>>>>>>>>>>>>>>>>>>
@@ -7764,7 +7709,7 @@ do
     SilentAim.Config = SilentCfg
 
     -- ========================================================================
-    -- [12.3] CONFIRMED-FIRE STATE, CACHE & PURE-LUA FASTHOOK SNAPSHOT
+    -- [12.3] CORE STATE, CACHE & FASTHOOK SNAPSHOT
     -- ========================================================================
     SilentAim.State = {
         IsHoldingMobileSkill  = false,
@@ -7774,6 +7719,8 @@ do
         SoruGraceEndTick      = 0,
         IsNormalDashing       = false,
         DashGraceEndTick      = 0,
+        JumpBypassUntil       = 0,
+        LastManualFruitM1Tick = 0,
         IsFKeyDown            = false,
         LastFPressTick        = 0,
         FMoveGraceEndTick     = 0,
@@ -8054,16 +8001,16 @@ do
 
     -- ========================================================================
     -- HEAVY 5-LAYER FUTURE-PROOF F-MOVE DAMAGE DETECTOR (ZERO TOGGLE NEEDED)
-    -- Guarantees non-damaging F moves (Love Flamingo, Light, Flame, Portal,
-    -- Phoenix, Ice, Sand, Rumble, Eagle, etc.) NEVER get hijacked by Silent Aim,
-    -- while damaging F moves (Venom, Kitsune, Dough, Dragon, Mammoth, Yeti,
-    -- T-Rex, Gas, Tiger/Leopard, Blizzard, etc. + future updates) DO get aimed!
+    -- Non-damaging F moves (Love Flamingo, Light, Flame, Portal, Phoenix, Ice,
+    -- Sand, Rumble, etc.) are NEVER aimed. Damaging F moves (Venom, Kitsune,
+    -- Dough, Dragon, Mammoth, Yeti, T-Rex, Gas, Tiger/Leopard, etc. + future
+    -- updates via auto-learning) ARE aimed automatically.
     -- ========================================================================
     do
         local SkillSharedCache      = {}
         local SkillSharedMissAt     = {}
-        local FMoveStaticCache      = {}   -- Static + Moveset + GUI decision cache per tool+awakened state
-        local FMoveLearnedDamage    = {}   -- Live damage-telemetry auto-learner (survives future updates!)
+        local FMoveStaticCache      = {}
+        local FMoveLearnedDamage    = {}
         local FMoveLastGuiScanTick  = {}
         local MOVESET_SUBTABLE_KEYS = {
             "Projectile", "Dash", "Beam", "Slash", "Blast",
@@ -8075,7 +8022,7 @@ do
                 local tf = ch and (fnGetAttribute(ch, "Transformed") == true or fnGetAttribute(ch, "BeastForm") == true)
                 return tf and "__TRANSFORMED__" or "__NONE__"
             end
-            local awkF = fnFindFirstChild(tool, "AwakenedMoves")
+            local awkF  = fnFindFirstChild(tool, "AwakenedMoves")
             local isAwk = (awkF ~= nil and fnFindFirstChild(awkF, "F") ~= nil)
             local isTf  = ch and (fnGetAttribute(ch, "Transformed") == true or fnGetAttribute(ch, "BeastForm") == true)
             return (tool.Name or "Unknown") .. (isAwk and "|AWK" or "|BASE") .. (isTf and "|TF" or "")
@@ -8135,8 +8082,7 @@ do
             return nil, setSharedTbl, tostring(targetMove)
         end
 
-        -- LAYER 1: Live Mount / Ride / Pure-Flight Entity Detection on Local Character
-        -- Catches Love Flamingo, Clouds, Wings, Brooms, Seats, and future ride-type F moves even if renamed!
+        -- LAYER 1: Live Mount / Ride / Seat Detection (Love Flamingo, Clouds, Wings, Seats)
         local MOUNT_PATTERNS = {
             "flamingo", "flightmount", "flymount", "hoverboard", "cloudride",
             "nimbus", "wingflight", "phoenixwing", "lovebird", "broom", "glider"
@@ -8204,8 +8150,7 @@ do
             end
         end
 
-        -- LAYER 3: Live On-Screen F-Skill Move Title Inspector (PC + Mobile Skills GUI)
-        -- Automatically recognizes new/reworked fruits by reading the live move title on the F slot!
+        -- LAYER 3: Live On-Screen F-Skill Move Title Classifier (PC + Mobile Skills UI)
         local NON_DAMAGE_MOVE_TITLE_HINTS = {
             "flamingo", "flight", "fly", "warp", "teleport", "portal",
             "blink", "flash", "glide", "soar", "hover", "cloud",
@@ -8228,7 +8173,6 @@ do
         local function ClassifyMoveTitleText(rawTitle)
             if type(rawTitle) ~= "string" or rawTitle == "" then return nil end
             local low = string.lower(rawTitle)
-            -- Explicit damaging title match takes priority (e.g. "Toxic Flight" or "Draconic Soar")
             for i = 1, #DAMAGING_MOVE_TITLE_HINTS do
                 if string.find(low, DAMAGING_MOVE_TITLE_HINTS[i], 1, true) ~= nil then
                     return true
@@ -8269,13 +8213,11 @@ do
             return nil
         end
 
-        -- LAYER 4: Live Damage-Telemetry Auto-Learner (Future-Proof for Update 32/33+ Fruits!)
-        -- Called automatically by Part 1's enemy player & mob HealthChanged hooks.
+        -- LAYER 4: Live Damage-Telemetry Auto-Learner (Future Update 32/33+ Proof)
         function SilentAim.NotifyObservedEnemyDamage(enemyPos, dmgAmount)
             if not enemyPos or (tonumber(dmgAmount) or 0) <= 0.5 then return end
             local now = os.clock()
 
-            -- Check if player is currently using / just used an F move AND did NOT just fire Z/X/C/V or Attack Aura
             local fRecent = SA_State.IsFKeyDown
                 or (now - (SA_State.LastFPressTick or 0)) <= 3.2
                 or SA_State.FlightBlocked
@@ -8294,7 +8236,6 @@ do
 
             local stateKey = GetToolFStateKey(tool, ch)
             if stateKey ~= "__NONE__" and FMoveLearnedDamage[stateKey] ~= true then
-                -- Do not override explicit pure-flight fruits (e.g., teammate or DoT ticking while flying Light/Love)
                 local tLow = tool and string.lower(tool.Name or "") or ""
                 if string.find(tLow, "love", 1, true)
                     or string.find(tLow, "light", 1, true)
@@ -8311,8 +8252,7 @@ do
             end
         end
 
-        -- LAYER 5: Comprehensive Verified Update 31+ Fruit F-Move Fallback Tables
-        -- Pure mobility / flight / mount / teleport F moves -> NEVER Silent Aim
+        -- LAYER 5: Verified Update 31+ Fruit F-Move Fallback Tables
         local KNOWN_NON_DAMAGING_F = {
             "love", "light", "flame", "ice", "sand", "portal", "rumble",
             "lightning", "control", "phoenix", "falcon", "eagle", "spin",
@@ -8321,7 +8261,6 @@ do
             "rocket", "kilo", "chop", "blade", "shadow"
         }
 
-        -- Verified damaging F moves (Update 31 Venom Rework, Northern Dragon, Kitsune, Dough, etc.)
         local KNOWN_DAMAGING_F = {
             "venom", "kitsune", "dough", "dragon", "tiger", "leopard",
             "mammoth", "t-rex", "trex", "yeti", "blizzard", "gas",
@@ -8329,26 +8268,24 @@ do
             "quake", "spike", "bomb"
         }
 
-        -- Master 5-Layer Evaluator: returns true ONLY when F move is verified to deal damage
         function Ballistics.DoesFMoveDealDamage(tool)
             local ch = Core.GetCharacter(LocalPlayer)
             if not tool and ch then
                 tool = fnFindFirstChildOfClass(ch, "Tool")
             end
 
-            -- Layer 1: Live mount / ride / seat check (Love Flamingo, Clouds, Seats -> ALWAYS false)
+            -- Layer 1: Live mount / ride / seat check (Love Flamingo -> ALWAYS false)
             if Ballistics.HasPureFlightMountOnChar(ch) then
                 return false
             end
 
             local stateKey = GetToolFStateKey(tool, ch)
 
-            -- Layer 4: Live Damage Auto-Learner check (handles brand-new Update 32+ fruits automatically)
+            -- Layer 4: Live Damage Auto-Learner check
             if FMoveLearnedDamage[stateKey] == true then
                 return true
             end
 
-            -- Transformed beast state without a separate tool instance (e.g., Venom Hydra/Crawler, Northern Dragon, Kitsune)
             if not tool then
                 if ch and (fnGetAttribute(ch, "Transformed") == true or fnGetAttribute(ch, "BeastForm") == true) then
                     return true
@@ -8373,7 +8310,7 @@ do
                 end
             end
 
-            -- Layer 3: Live Moveset move name & On-Screen F-Skill GUI Title classifier
+            -- Layer 3: Moveset move name & On-Screen F-Skill GUI Title classifier
             local modTitleVerdict = ClassifyMoveTitleText(moveTitleMod)
             if modTitleVerdict ~= nil then
                 FMoveStaticCache[stateKey] = modTitleVerdict
@@ -8391,7 +8328,7 @@ do
                 end
             end
 
-            -- Layer 5: Verified Update 31+ Fruit F-Move Fallback Table
+            -- Layer 5: Verified Update 31+ Fruit Table Fallback
             local low = string.lower(tool.Name or "")
             for i = 1, #KNOWN_NON_DAMAGING_F do
                 if string.find(low, KNOWN_NON_DAMAGING_F[i], 1, true) ~= nil then
@@ -8406,16 +8343,13 @@ do
                 end
             end
 
-            -- Safe default for unknown future mobility F moves: do NOT hijack flight until Layer 2/3/4 confirms damage
             return false
         end
 
-        -- Pure Automatic F-Move Gate (No manual toggle needed!)
         function SilentAim.ShouldAimFMoveNow(tool)
             return Ballistics.DoesFMoveDealDamage(tool) == true
         end
 
-        -- 3D Aerial Pitch Classifier (CDK X, Godhuman C, Sanguine Z/X/C, Spikey X, Tushita X, Portal Z, etc.)
         local AERIAL_3D_MOVES = {
             ["cursed dual"]   = { Z = true, X = true },
             ["godhuman"]      = { Z = true, C = true },
@@ -8564,22 +8498,23 @@ do
     end
 
     -- ========================================================================
-    -- [12.5] NAMECALL-SAFE SORU / DASH / FLIGHT ISOLATION & TARGET VALIDATION
+    -- [12.5] SORU / DASH / JUMP / FLIGHT ISOLATION & TARGET VALIDATION
     -- ========================================================================
     function SilentAim.MarkSoruPressed(graceDuration)
-        local exp = os.clock() + (graceDuration or 0.55)
+        local exp = os.clock() + (graceDuration or 0.65)
         SA_State.IsSoruKeyDown    = true
         SA_State.SoruGraceEndTick = math.max(SA_State.SoruGraceEndTick or 0, exp)
+        SA_State.BodyTurnEndTick  = 0
         FastHook.IsSoruDown       = true
         FastHook.SoruGraceEnd     = SA_State.SoruGraceEndTick
         FastHook.CanSoruRedirect  = false
     end
 
     function SilentAim.MarkSoruReleased()
-        local exp = math.max(SA_State.SoruGraceEndTick or 0, os.clock() + 0.28)
+        local exp = math.max(SA_State.SoruGraceEndTick or 0, os.clock() + 0.30)
         SA_State.SoruGraceEndTick = exp
         FastHook.SoruGraceEnd     = exp
-        task.delay(0.16, function()
+        task.delay(0.18, function()
             SA_State.IsSoruKeyDown = false
             if os.clock() >= (SA_State.SoruGraceEndTick or 0) then FastHook.IsSoruDown = false end
         end)
@@ -8594,7 +8529,7 @@ do
     end
 
     function SilentAim.MarkNormalDash(duration)
-        local d = duration or 0.36
+        local d = duration or 0.38
         SA_State.IsNormalDashing  = true
         SA_State.DashGraceEndTick = os.clock() + d
         task.delay(d, function()
@@ -8604,6 +8539,14 @@ do
 
     function SilentAim.IsNormalDashing()
         return SA_State.IsNormalDashing or (os.clock() < (SA_State.DashGraceEndTick or 0))
+    end
+
+    function SilentAim.MarkJumpBypass(duration)
+        SA_State.JumpBypassUntil = math.max(SA_State.JumpBypassUntil or 0, os.clock() + (duration or 0.25))
+    end
+
+    function SilentAim.IsJumpBypassActive()
+        return os.clock() < (SA_State.JumpBypassUntil or 0)
     end
 
     function SilentAim.MarkFMovePressed(isBlocked)
@@ -8709,19 +8652,17 @@ do
     function SilentAim.CanRedirectForSoru() return false end
     function SilentAim.GetSoruClampedCFrame() return FastHook.SoruCF end
 
+    -- ONLY checks rotational movers (BodyGyro / AlignOrientation); NEVER BodyVelocity / LinearVelocity (Air Jump / Dash)!
     function SilentAim.HasActiveSkillBodyMover(hrp)
         if not hrp then return false end
-        if SilentAim.IsFlightActive() then return false end
-        local maxWindow = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.90
+        if SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() or SilentAim.IsJumpBypassActive() then
+            return false
+        end
+        local maxWindow = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.65
         if (os.clock() - (SA_State.LastConfirmedFireTick or 0)) > maxWindow then return false end
         for _, child in ipairs(fnGetChildren(hrp)) do
             if fnIsA(child, "BodyGyro") or fnIsA(child, "AlignOrientation") then
                 return true
-            elseif (fnIsA(child, "BodyVelocity") or fnIsA(child, "LinearVelocity"))
-                and child.Name ~= "HermanosTPStabilizer"
-                and child.Name ~= "MasterAntiStunStabilizer"
-            then
-                if not SilentAim.IsNormalDashing() then return true end
             end
         end
         return false
@@ -8730,7 +8671,9 @@ do
     function SilentAim.IsAttackingNow()
         if not State.IsLocalAlive or not BF.IsAnyAimRoutingEnabled() or State.AutoSafeActive or AntiHacker.Active then return false end
         if os.clock() - State.LastSpawnTick < 1.0 then return false end
-        if SilentAim.IsSoruActive() or SilentAim.IsNormalDashing() or SilentAim.IsFlightActive() or not FastHook.Ready then return false end
+        if SilentAim.IsSoruActive() or SilentAim.IsNormalDashing() or SilentAim.IsFlightActive() or SilentAim.IsJumpBypassActive() or not FastHook.Ready then
+            return false
+        end
         if os.clock() < (SA_State.ConfirmedFireEndTick or 0) then return true end
         return SilentAim.HasActiveSkillBodyMover(Core.GetRootPart(LocalPlayer))
     end
@@ -9334,7 +9277,6 @@ do
             return fallbackPt, primaryPart, false
         end
 
-        -- ZERO-STALE GATE: Never returns dead or expired coordinates
         function Predictor.GetLiveSubFramePos(preferHitscanForGun)
             if not FastHook.Ready or not SA_Cache.Active then return nil end
             if not SilentAim.IsTargetValid() then return nil end
@@ -9362,11 +9304,12 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 12A END: SILENT AIM CORE, 5-LAYER F-MOVE DETECTOR, BALLISTICS & PREDICTOR] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 5 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 5 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 12B - PART 1] ([12.8] -> [12.9])
--- (Full-Duration Flight Tracker, Shift-Lock-Safe 3D Rotator & Confirmed-Fire Engine)
+-- (Full-Duration Flight Tracker, Drag-Free Rotator, Always-Live Aim Routing & Clean Fruit M1)
 -- ============================================================================
--- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & FRUIT-M1-SAFE ENGINE] >>>>>>>>>>>>>>>>>>>>
+
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FLIGHT TRACKER, DRAG-FREE ROTATOR & CLEAN AIM ROUTING] >>>>>>>>>>>>>>>>>>>>
 do
     local Ctx                     = SilentAim._Ctx
     local fnIsKeyDown             = Ctx.fnIsKeyDown
@@ -9386,9 +9329,6 @@ do
     local SA_State                = Ctx.SA_State
     local SA_Cache                = Ctx.SA_Cache
     local FastHook                = Ctx.FastHook
-
-    SA_State.JumpBypassUntil       = 0
-    SA_State.LastManualFruitM1Tick = 0
 
     -- ========================================================================
     -- FULL-DURATION FLIGHT & MOUNT TRACKER (PC + MOBILE TAP-TO-FLY COMPATIBLE)
@@ -9418,19 +9358,6 @@ do
         return false
     end
 
-    function SilentAim.HasActiveSkillBodyMover(hrp)
-        if not hrp or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return false end
-        if os.clock() < (SA_State.JumpBypassUntil or 0) then return false end
-        local maxWindow = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.55
-        if (os.clock() - (SA_State.LastConfirmedFireTick or 0)) > maxWindow then return false end
-        for _, child in ipairs(fnGetChildren(hrp)) do
-            if fnIsA(child, "BodyGyro") or fnIsA(child, "AlignOrientation") then
-                return true
-            end
-        end
-        return false
-    end
-
     function SilentAim.IsFlightActive()
         local now    = os.clock()
         local myChar = Core.GetCharacter(LocalPlayer)
@@ -9443,6 +9370,7 @@ do
             return false
         end
 
+        -- Layer 1 instant check: Love Flamingo / Mount / Ride / Seat -> ALWAYS pure flight
         if Ballistics.HasPureFlightMountOnChar(myChar) then
             SA_State.FlightBlocked       = true
             SA_State.FMoveBlockedNow     = true
@@ -9509,7 +9437,10 @@ do
     end
 
     -- ========================================================================
-    -- [12.8] DRAG-FREE, AIR-JUMP-SAFE & SHIFT-LOCK-SAFE BODY ROTATOR
+    -- [12.8] DRAG-FREE, AIR-JUMP-SAFE & SHIFT-LOCK-SAFE SKILL GYRO ROTATOR
+    -- - ZERO BodyVelocity / LinearVelocity modification (character NEVER dragged).
+    -- - ZERO Humanoid.AutoRotate locking (Lock View / Shift Lock 100% intact).
+    -- - Never snaps while charging/holding a skill or while Air Jumping/Dashing.
     -- ========================================================================
     function SilentAim.RestoreAutoRotate()
         if SA_State.SkillAutoRotateLocked then
@@ -9529,7 +9460,7 @@ do
             or SilentAim.IsSoruActive()
             or SilentAim.IsNormalDashing()
             or SilentAim.IsFlightActive()
-            or os.clock() < (SA_State.JumpBypassUntil or 0)
+            or SilentAim.IsJumpBypassActive()
             or State.AutoSafeActive
             or AntiHacker.Active
             or (Config.AntiStun and AntiStun.IsStunned)
@@ -9546,6 +9477,7 @@ do
         local myHum  = Core.GetHumanoid(LocalPlayer)
         if not myChar or not myHrp or not myHum or myHum.Health <= 0 then return end
 
+        -- Never fight manual aiming / Lock View while holding or charging a skill
         local eqTool = fnFindFirstChildOfClass(myChar, "Tool")
         local hObj   = eqTool and fnFindFirstChild(eqTool, "Holding")
         local isHold = (SA_State.IsChargingHold == true) or (hObj ~= nil and fnIsA(hObj, "BoolValue") and hObj.Value == true)
@@ -9575,6 +9507,7 @@ do
         local now         = os.clock()
         local inShortSnap = forceConfirmedSnap or (now < (SA_State.BodyTurnEndTick or 0))
 
+        -- Only orient rotational movers (BodyGyro / AlignOrientation); NEVER touch BodyVelocity / LinearVelocity!
         if inShortSnap then
             for _, child in ipairs(fnGetChildren(myHrp)) do
                 if fnIsA(child, "BodyGyro") then
@@ -9584,6 +9517,7 @@ do
                 end
             end
 
+            -- Brief upright yaw-only snap on skill release (preserves velocity, Air Jump & Shift Lock)
             local savedVel = myHrp.AssemblyLinearVelocity
             myHrp.CFrame                  = lookFlat
             myHrp.AssemblyLinearVelocity  = savedVel
@@ -9596,89 +9530,80 @@ do
     end
 
     -- ========================================================================
-    -- [12.9] ZERO-STALE STATE, COMBAT-ONLY AIM WINDOW & FRUIT-M1-SAFE REWRITER
+    -- [12.9] ZERO-STALE STATE, ALWAYS-LIVE AIM ROUTING & CLEAN FRUIT M1 HANDLER
     -- ========================================================================
     local HookState = rawget(Env, "__BFSilentState")
     if type(HookState) ~= "table" then
         HookState = {
-            Active               = false,
-            ApplySkills          = true,
-            ApplyGuns            = true,
-            HasCombatTool        = false,
-            EquippedTool         = nil,
-            LocalChar            = nil,
-            ToolKind             = "",
-            IsHitscanGunM1       = false,
-            LastSkillTick        = 0,
-            GunRayWindowUntil    = 0,
-            CombatAimWindowUntil = 0,
-            AllowMouseOverride   = false,
-            TargetDist           = math.huge,
-            RSMouseHooked        = false,
-            RootPos              = Vector3.zero,
-            PredPos              = nil,
-            HitscanPos           = nil,
-            TargetPart           = nil,
-            ShotOrigin           = Vector3.zero,
-            ScreenPos            = Vector2.zero,
-            RawMousePos          = nil
+            Active             = false,
+            ApplySkills        = true,
+            ApplyGuns          = true,
+            HasCombatTool      = false,
+            EquippedTool       = nil,
+            LocalChar          = nil,
+            ToolKind           = "",
+            IsHitscanGunM1     = false,
+            LastSkillTick      = 0,
+            AllowMouseOverride = false,
+            TargetDist         = math.huge,
+            RSMouseHooked      = false,
+            RootPos            = Vector3.zero,
+            PredPos            = nil,
+            HitscanPos         = nil,
+            TargetPart         = nil,
+            ShotOrigin         = Vector3.zero,
+            ScreenPos          = Vector2.zero,
+            RawMousePos        = nil
         }
         Env.__BFSilentState = HookState
     end
 
-    HookState.Active               = false
-    HookState.PredPos              = nil
-    HookState.HitscanPos           = nil
-    HookState.TargetPart           = nil
-    HookState.HasCombatTool        = false
-    HookState.EquippedTool         = nil
-    HookState.LocalChar            = nil
-    HookState.ToolKind             = ""
-    HookState.IsHitscanGunM1       = false
-    HookState.AllowMouseOverride   = false
-    HookState.TargetDist           = math.huge
-    HookState.GunRayWindowUntil    = 0
-    HookState.CombatAimWindowUntil = 0
-    HookState.SyncSkillPredFn      = nil
-    HookState.ToolHolding          = false
+    HookState.Active             = false
+    HookState.PredPos            = nil
+    HookState.HitscanPos         = nil
+    HookState.TargetPart         = nil
+    HookState.HasCombatTool      = false
+    HookState.EquippedTool       = nil
+    HookState.LocalChar          = nil
+    HookState.ToolKind           = ""
+    HookState.IsHitscanGunM1     = false
+    HookState.AllowMouseOverride = false
+    HookState.TargetDist         = math.huge
+    HookState.SyncSkillPredFn    = nil
+    HookState.ToolHolding        = false
 
     local MyRunToken = (tonumber(HookState.RunToken) or 0) + 1
     HookState.RunToken = MyRunToken
     Ctx.HookState      = HookState
     Ctx.MyRunToken     = MyRunToken
 
-    local origMarkSoruPressed = SilentAim.MarkSoruPressed
-    function SilentAim.MarkSoruPressed(graceDuration)
-        HookState.CombatAimWindowUntil = 0
-        HookState.GunRayWindowUntil    = 0
-        SA_State.BodyTurnEndTick       = 0
-        if origMarkSoruPressed then
-            return origMarkSoruPressed(graceDuration)
-        end
+    -- Universal Air Jump / Jump Guard (PC Spacebar + Mobile Jump button -> NEVER interrupted)
+    Session.Bind(UserInputService.JumpRequest, function()
+        SilentAim.MarkJumpBypass(0.25)
+    end)
+
+    -- Track manual Fruit M1 activations so Attack Aura yields smoothly (zero combo stall)
+    local HookedActTools = setmetatable({}, { __mode = "k" })
+    local function WatchToolActivated(tool)
+        if not tool or not fnIsA(tool, "Tool") or HookedActTools[tool] then return end
+        HookedActTools[tool] = true
+        Session.Bind(tool.Activated, function()
+            if HookState.ToolKind == "Fruit" then
+                SA_State.LastManualFruitM1Tick = os.clock()
+            end
+        end)
     end
 
-    -- Universal Air Jump / Jump Guard (PC Spacebar + Mobile Jump button -> NEVER blocked)
-    Session.Bind(UserInputService.JumpRequest, function()
-        SA_State.JumpBypassUntil    = os.clock() + 0.25
-        HookState.GunRayWindowUntil = 0
-    end)
-
-    -- Mobile World-Tap Trigger: ONLY opens GunRayWindow for Guns (never corrupts Fruit M1 VFX rays!)
-    Session.Bind(UserInputService.TouchTapInWorld, function(_, processedByUI)
-        if processedByUI then return end
-        local now = os.clock()
-        if HookState.ToolKind == "Fruit" then
-            SA_State.LastManualFruitM1Tick = now
-        end
-        if BF.IsAnyAimRoutingEnabled() and HookState.HasCombatTool and FastHook.Ready then
-            if HookState.ToolKind == "Gun" then
-                HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.45)
-                HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
-            elseif HookState.ToolKind == "Fruit" then
-                HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.35)
-            end
-        end
-    end)
+    local function WatchCharTools(char)
+        if not char then return end
+        local eq = fnFindFirstChildOfClass(char, "Tool")
+        if eq then WatchToolActivated(eq) end
+        Session.Bind(char.ChildAdded, function(ch)
+            if fnIsA(ch, "Tool") then WatchToolActivated(ch) end
+        end)
+    end
+    if LocalPlayer.Character then WatchCharTools(LocalPlayer.Character) end
+    Session.Bind(LocalPlayer.CharacterAdded, WatchCharTools)
 
     function Hooks.ClearRSMouseRawKeys() end
 
@@ -9731,18 +9656,16 @@ do
         FastHook.FloorMinY         = nil
         FastHook.Distance          = 9999
 
-        HookState.Active               = false
-        HookState.AllowMouseOverride   = false
-        HookState.CombatAimWindowUntil = 0
-        HookState.GunRayWindowUntil    = 0
-        HookState.TargetPlayer         = nil
-        HookState.TargetModel          = nil
-        HookState.PredPos              = nil
-        HookState.HitscanPos           = nil
-        HookState.TargetPart           = nil
-        HookState.HitscanPart          = nil
-        HookState.HitscanClear         = false
-        HookState.TargetDist           = math.huge
+        HookState.Active             = false
+        HookState.AllowMouseOverride = false
+        HookState.TargetPlayer       = nil
+        HookState.TargetModel        = nil
+        HookState.PredPos            = nil
+        HookState.HitscanPos         = nil
+        HookState.TargetPart         = nil
+        HookState.HitscanPart        = nil
+        HookState.HitscanClear       = false
+        HookState.TargetDist         = math.huge
 
         SA_State.SkillAimEndTick      = 0
         SA_State.SkillCastTick        = 0
@@ -9777,8 +9700,6 @@ do
             SA_State.LastFPressTick = now
             if not SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
                 SilentAim.MarkFMovePressed(true)
-                HookState.CombatAimWindowUntil = 0
-                HookState.GunRayWindowUntil    = 0
                 return
             end
             SilentAim.MarkFMovePressed(false)
@@ -9803,14 +9724,10 @@ do
             SA_State.ActiveSkillKey = skillKey
             Env.__BFActiveSkillKey  = skillKey
         end
-        SA_State.ArmedSkillTick        = now
-        SA_State.LastSkillTick         = now
-        Env.__BFLastSkillTick          = now
-        HookState.AbilityBypassUntil   = 0
-        HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + (armDuration or 1.05))
-        if HookState.ToolKind == "Gun" then
-            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + (armDuration or 0.90))
-        end
+        SA_State.ArmedSkillTick      = now
+        SA_State.LastSkillTick       = now
+        Env.__BFLastSkillTick        = now
+        HookState.AbilityBypassUntil = 0
 
         if FastHook.Ready and SilentAim.IsTargetValid() then
             local liveAim = Predictor.GetLiveSubFramePos(FastHook.ToolKind == "Gun")
@@ -9845,7 +9762,7 @@ do
         local isM1    = (kind == "M1")
         local maxWin  = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.50
         local aimDur  = duration or (isM1 and 0.14 or (isGun and 0.20 or math.min(maxWin, 0.40)))
-        local snapDur = isM1 and 0.08 or (isGun and 0.10 or 0.14)
+        local snapDur = isGun and 0.10 or 0.14
 
         if isGun or isM1 then
             SA_State.LastNonFActionTick = now
@@ -9861,10 +9778,8 @@ do
         SA_State.ConfirmedFireKind     = kind or "Skill"
         SA_State.SkillAimEndTick       = math.max(SA_State.SkillAimEndTick or 0, now + math.max(aimDur, 0.40))
         SA_State.ConfirmedFireEndTick  = math.max(SA_State.ConfirmedFireEndTick or 0, now + aimDur)
-        SA_State.BodyTurnEndTick       = math.max(SA_State.BodyTurnEndTick or 0, now + snapDur)
-        HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.75)
-        if isGun or HookState.ToolKind == "Gun" then
-            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.65)
+        if not isM1 then
+            SA_State.BodyTurnEndTick = math.max(SA_State.BodyTurnEndTick or 0, now + snapDur)
         end
         FastHook.IsAttacking = true
 
@@ -9881,6 +9796,7 @@ do
 
         SilentAim.SyncToolAimValues(aimPos, liveCF, SA_Cache.AimPart)
 
+        -- Never snap HRP on Fruit/Weapon M1s or while charging a skill
         if not isM1 and not SA_State.IsChargingHold and not HookState.ToolHolding then
             Rotator.AlignUpright(true)
         end
@@ -9900,7 +9816,9 @@ do
         Hooks.OnConfirmedAttackFire("Skill", duration or 0.16)
     end
 
-    -- Bypass & Remote Redirect Core (Clean Fruit M1 + Gun-Only Raycasts + Safe Vector Math)
+    -- ========================================================================
+    -- ALWAYS-LIVE AIM ROUTING + STRICT FLASHSTEP / JUMP / DASH / FLIGHT BYPASS
+    -- ========================================================================
     do
         local getCallingScriptFn = (type(getcallingscript) == "function") and getcallingscript or nil
 
@@ -9928,26 +9846,25 @@ do
             return false
         end
 
-        function Hooks.IsCombatAimWindowOpen()
-            local now = os.clock()
-            if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then
-                return false
-            end
-            if now < (tonumber(HookState.CombatAimWindowUntil) or 0) then return true end
-            if now < (tonumber(HookState.GunRayWindowUntil) or 0) then return true end
-            if SA_State.IsChargingHold == true or SA_State.IsHoldingMobileSkill == true or HookState.ToolHolding == true then
-                return true
-            end
-            if isCombatSkillKeyDownFast() then return true end
-            if now < (SA_State.ConfirmedFireEndTick or 0) then return true end
-            return false
-        end
+        local EXCLUDED_CALLERS = {
+            CameraModule = true, BaseCamera = true, ClassicCamera = true, Poppercam = true,
+            Invisicam = true, ZoomController = true, CameraInput = true, ControlModule = true,
+            PlayerModule = true, TouchThumbstick = true, DynamicThumbstick = true,
+            TouchJump = true, ClickToMoveController = true, TransparencyController = true,
+            Soru = true, Flashstep = true, FlashStep = true, Dodge = true, Dash = true,
+            SkyJump = true, AirJump = true, DoubleJump = true, Geppo = true, Water = true,
+            Character = true, Movement = true, Animate = true
+        }
 
         local function isBypassedCallerScript()
             if not getCallingScriptFn then return false end
             local okC, cs = pcall(getCallingScriptFn)
             if not okC or cs == nil then return false end
-            local low = string.lower(cs.Name)
+
+            local nm = cs.Name
+            if EXCLUDED_CALLERS[nm] then return true end
+
+            local low = string.lower(nm)
             if string.find(low, "soru", 1, true) ~= nil
                 or string.find(low, "flash", 1, true) ~= nil
                 or string.find(low, "dodge", 1, true) ~= nil
@@ -9955,12 +9872,19 @@ do
                 or string.find(low, "jump", 1, true) ~= nil
                 or string.find(low, "geppo", 1, true) ~= nil
                 or string.find(low, "water", 1, true) ~= nil
+                or string.find(low, "camera", 1, true) ~= nil
+                or string.find(low, "control", 1, true) ~= nil
             then
                 return true
             end
+
             local par = cs.Parent
-            if par and par.Name ~= "" then
-                local pLow = string.lower(par.Name)
+            while par do
+                local pNm = par.Name
+                if EXCLUDED_CALLERS[pNm] or pNm == "PlayerModule" or pNm == "CameraModule" or pNm == "ControlModule" then
+                    return true
+                end
+                local pLow = string.lower(pNm)
                 if string.find(pLow, "soru", 1, true) ~= nil
                     or string.find(pLow, "flash", 1, true) ~= nil
                     or string.find(pLow, "jump", 1, true) ~= nil
@@ -9968,77 +9892,23 @@ do
                 then
                     return true
                 end
+                if rawequal(par, game) then break end
+                par = par.Parent
             end
             return false
         end
 
-        local EXCLUDED_RAY_CALLERS = {
-            CameraModule = true, BaseCamera = true, ClassicCamera = true, Poppercam = true,
-            Invisicam = true, ZoomController = true, CameraInput = true, ControlModule = true,
-            PlayerModule = true, TouchThumbstick = true, DynamicThumbstick = true,
-            TouchJump = true, ClickToMoveController = true, TransparencyController = true,
-            Soru = true, Flashstep = true, FlashStep = true, Dodge = true, Dash = true,
-            SkyJump = true, AirJump = true, DoubleJump = true, Geppo = true, Water = true,
-            Character = true, Movement = true
-        }
-
-        function Hooks.IsSafeCombatRayCaller(isWorkspaceRay)
+        -- Used by Channel 4 (Camera:ViewportPointToRay / ScreenPointToRay)
+        -- Always live for Lock Screen AND normal screen taps, while strictly excluding Flashstep/Camera/Movement!
+        function Hooks.IsSafeCombatRayCaller()
             if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then
                 return false
             end
             if HookState.HasCombatTool ~= true then
                 return false
             end
-            if not Hooks.IsCombatAimWindowOpen() then
+            if isBypassedCallerScript() then
                 return false
-            end
-
-            -- Workspace:Raycast (Channel 5) is GUNS ONLY! Never hijacks Fruit M1 VFX/puddle/explosion raycasts or Air Jump!
-            if isWorkspaceRay then
-                if HookState.ToolKind ~= "Gun" then
-                    return false
-                end
-                if os.clock() < (SA_State.JumpBypassUntil or 0) then
-                    return false
-                end
-                if os.clock() >= (tonumber(HookState.GunRayWindowUntil) or 0) then
-                    return false
-                end
-            end
-
-            local cs = nil
-            if getCallingScriptFn then
-                local okC, res = pcall(getCallingScriptFn)
-                if okC then cs = res end
-            end
-
-            if cs == nil then
-                return true
-            end
-
-            local nm = cs.Name
-            if EXCLUDED_RAY_CALLERS[nm] then return false end
-            local lowNm = string.lower(nm)
-            if string.find(lowNm, "soru", 1, true) ~= nil
-                or string.find(lowNm, "flash", 1, true) ~= nil
-                or string.find(lowNm, "camera", 1, true) ~= nil
-                or string.find(lowNm, "jump", 1, true) ~= nil
-                or string.find(lowNm, "geppo", 1, true) ~= nil
-                or string.find(lowNm, "dash", 1, true) ~= nil
-                or string.find(lowNm, "dodge", 1, true) ~= nil
-                or string.find(lowNm, "water", 1, true) ~= nil
-            then
-                return false
-            end
-
-            local par = cs.Parent
-            while par do
-                local pNm = par.Name
-                if EXCLUDED_RAY_CALLERS[pNm] or pNm == "PlayerModule" or pNm == "CameraModule" or pNm == "ControlModule" then
-                    return false
-                end
-                if rawequal(par, game) then break end
-                par = par.Parent
             end
             return true
         end
@@ -10065,16 +9935,14 @@ do
             return now < (tonumber(HookState.AbilityBypassUntil) or 0)
         end
 
+        -- Always live when Silent Aim is ON & combat tool equipped (no broken CombatAimWindow lockout!)
         function Hooks.IsSilentHookReady(isGunRemote, forMouse)
             if not Session.IsAlive() or not HookState.Active or HookState.PredPos == nil then return false end
             if not BF.IsAnyAimRoutingEnabled() or State.AutoSafeActive or AntiHacker.Active then return false end
             if HookState.HasCombatTool ~= true then return false end
             if not SilentAim.IsTargetValid() then return false end
             if Hooks.IsBypassedActionNow() then return false end
-            if forMouse then
-                if HookState.AllowMouseOverride ~= true then return false end
-                if not Hooks.IsCombatAimWindowOpen() then return false end
-            end
+            if forMouse and HookState.AllowMouseOverride ~= true then return false end
             if Config.CameraLock then return true end
             if isGunRemote or HookState.ToolKind == "Gun" then return SilentCfg.ApplyGunsM1 == true end
             return SilentCfg.ApplySkills == true
@@ -10102,27 +9970,25 @@ do
             return false
         end
 
-        -- Mathematically safe Vector3 classifier:
-        -- NEVER turns a relative direction/offset vector into a 6,000-stud world coordinate!
+        -- Safe Vector3 rewriter: preserves unit & relative direction magnitudes (never inflates into 6,000-stud bursts!)
         local function RewriteVector3Safe(v, aimPos, aimUnit, rawHit, rootPos, strictPos)
             if v.X ~= v.X or v.Y ~= v.Y or v.Z ~= v.Z then return nil end
             local vMag = v.Magnitude
             if vMag < 0.01 then return nil end
 
-            -- 1. Unit direction vector -> exact unit aim vector (fixes steep up/down too)
+            -- 1. Unit direction vector -> exact unit aim vector
             if vMag >= 0.85 and vMag <= 1.15 then
                 return aimUnit
             end
 
             local distToRoot = (v - rootPos).Magnitude
 
-            -- 2. Scaled relative direction/velocity vector near (0,0,0) while player is far from world origin
-            -- Preserves exact original magnitude (never inflates into a 6,000-stud particle explosion!)
+            -- 2. Scaled relative direction/offset vector near origin -> preserve original magnitude
             if vMag <= 500 and distToRoot > 900 then
                 return aimUnit * vMag
             end
 
-            -- 3. Genuine world aim position (must actually be near the battlefield, not local offset!)
+            -- 3. Genuine world aim coordinate near the battlefield
             local tDist = tonumber(HookState.TargetDist) or math.huge
             if tDist > 12 and distToRoot <= 8.5 then return nil end
             if tDist <= 12 and distToRoot <= 1.5 then return nil end
@@ -10204,32 +10070,28 @@ do
             local eqTool = HookState.EquippedTool
             local now    = os.clock()
 
-            -- Track F / Z / X / C / V skill signals even when Silent Aim is OFF
+            -- Always track F / Z / X / C / V skill signals even when Silent Aim is OFF
             if n >= 1 and type(args[1]) == "string" then
                 local cmdLow = string.lower(args[1])
                 if cmdLow == "f" then
                     SA_State.LastFPressTick = now
                     if not SilentAim.ShouldAimFMoveNow(eqTool) then
                         SilentAim.MarkFMovePressed(true)
-                        HookState.CombatAimWindowUntil = 0
-                        HookState.GunRayWindowUntil    = 0
                         return false
                     end
                     SilentAim.MarkFMovePressed(false)
-                    SA_State.ActiveSkillKey        = "F"
-                    Env.__BFActiveSkillKey         = "F"
-                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.85)
+                    SA_State.ActiveSkillKey = "F"
+                    Env.__BFActiveSkillKey  = "F"
                 elseif cmdLow == "z" or cmdLow == "x" or cmdLow == "c" or cmdLow == "v" then
                     SilentAim.ClearFlightBlock()
-                    SA_State.NonFSkillActiveUntil  = now + 0.90
-                    SA_State.LastNonFActionTick    = now
-                    SA_State.ActiveSkillKey        = string.upper(cmdLow)
-                    Env.__BFActiveSkillKey         = SA_State.ActiveSkillKey
-                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.90)
+                    SA_State.NonFSkillActiveUntil = now + 0.90
+                    SA_State.LastNonFActionTick   = now
+                    SA_State.ActiveSkillKey       = string.upper(cmdLow)
+                    Env.__BFActiveSkillKey        = SA_State.ActiveSkillKey
                 end
             end
 
-            -- Track manual Fruit M1s even if Silent Aim is OFF so Attack Aura never collides with them
+            -- Always track manual Fruit M1s so Attack Aura never collides with Venom / Dragon combos
             if iName == "LeftClickRemote" then
                 SA_State.LastNonFActionTick    = now
                 SA_State.LastManualFruitM1Tick = now
@@ -10241,14 +10103,13 @@ do
 
             -- ================================================================
             -- DEDICATED CLEAN FRUIT M1 HANDLER (VENOM, DRAGON, KITSUNE, YETI, T-REX, ETC.)
-            -- - Rewrites ONLY args[1] (exact unit dir / scaled dir / world pos).
-            -- - NEVER touches combo counter (args[2]), flags, VFX tables, HRP CFrame, or Raycast!
+            -- Full AimRange, rewrites ONLY args[1] safely, never touches combo counter or HRP!
             -- ================================================================
             if iName == "LeftClickRemote" then
                 if not Config.CameraLock and not SilentCfg.AllowFruitM1 then return false end
                 if not Hooks.IsSilentHookReady(false, false) then return false end
 
-                local maxM1Dist = Config.CameraLock and 1600 or 280
+                local maxM1Dist = math.max(Config.AimRange or 900, 900)
                 if (tonumber(HookState.TargetDist) or math.huge) > maxM1Dist then return false end
 
                 local aimPos = Hooks.GetAimPosForHook(false)
@@ -10268,7 +10129,7 @@ do
                     elseif mag > 1.15 and mag <= 500 and (a1 - rootPos).Magnitude > 900 then
                         args[1] = aimUnit * mag
                         return true
-                    elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 2200 then
+                    elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 2500 then
                         args[1] = aimPos
                         return true
                     end
@@ -10279,7 +10140,7 @@ do
                 return false
             end
 
-            -- CommE: NEVER touch MousePos unless an active skill/gun attack window is open
+            -- CommE (ignores Soru / AirJump / Dash / Haki; routes MousePos & skill commands cleanly)
             if iName == "CommE" then
                 if n < 2 or type(args[1]) ~= "string" then return false end
                 local cmdLow = string.lower(args[1])
@@ -10288,7 +10149,6 @@ do
                 local isMousePosSync = (cmdLow == "mousepos" or cmdLow == "aimpos" or cmdLow == "mouse" or cmdLow == "aim")
                 local isSkillCmd     = (cmdLow == "z" or cmdLow == "x" or cmdLow == "c" or cmdLow == "v" or cmdLow == "f")
                 if not isMousePosSync and not isSkillCmd then return false end
-                if isMousePosSync and not Hooks.IsCombatAimWindowOpen() then return false end
 
                 local aimPos = Hooks.GetAimPosForHook(HookState.ToolKind == "Gun")
                 if not aimPos then return false end
@@ -10329,11 +10189,6 @@ do
 
             if not Hooks.IsSilentHookReady(isNetGun or HookState.ToolKind == "Gun", false) then
                 return false
-            end
-
-            HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.65)
-            if isNetGun or HookState.ToolKind == "Gun" then
-                HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.55)
             end
 
             local aimPos = Hooks.GetAimPosForHook(isNetGun or HookState.ToolKind == "Gun")
@@ -10394,9 +10249,11 @@ do
     HookState.HitCFrameFn       = Hooks.GetHookHitCFrame
     HookState.ClearRSMouseFn    = Hooks.ClearRSMouseRawKeys
     HookState.FromMouseFn       = function(ctx)
-        if not Hooks.IsCombatAimWindowOpen() then return nil end
+        if not Hooks.IsSilentHookReady(false, true) then return nil end
         local pos = Hooks.GetAimPosForHook(false)
-        if pos and not SA_State.IsChargingHold and not HookState.ToolHolding then
+        if pos and not SA_State.IsChargingHold and not HookState.ToolHolding
+            and (os.clock() - (SA_State.ArmedSkillTick or 0)) <= 0.65
+        then
             task.defer(Hooks.OnConfirmedAttackFire, "Skill", nil, pos)
         end
         if type(ctx) == "table" and not ctx.mouse and type(ctx.aim) == "function" then
@@ -10405,14 +10262,15 @@ do
         return pos
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & FRUIT-M1-SAFE ENGINE] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FLIGHT TRACKER, DRAG-FREE ROTATOR & CLEAN AIM ROUTING] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 6 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 6 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 12B - PART 2] ([12.10])
--- (6-Channel Hook Layer: Native RS.Mouse Passthrough, PlayerMouse, Util, Viewport/Raycast & Remotes)
+-- (Clean 5-Channel Hook Layer: Zero Workspace:Raycast Hooking, Live RS.Mouse,
+--  PlayerMouse, Util Helpers, ViewportPointToRay & Combat Remotes)
 -- ============================================================================
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-2 START: 6-CHANNEL HOOK LAYER (LIVE NATIVE PASSTHROUGH & ALL-DEVICE SILENT AIM)] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-2 START: CLEAN 5-CHANNEL HOOK LAYER (ZERO RAYCAST HIJACK)] >>>>>>>>>>>>>>>>>>>>
 do
     local Ctx              = SilentAim._Ctx
     local fnIsA            = Ctx.fnIsA
@@ -10450,10 +10308,9 @@ do
     end
 
     -- ========================================================================
-    -- CHANNEL 1: ReplicatedStorage.Mouse LIVE PROXY (100% NATIVE WHEN OFF/IDLE)
-    -- - Hot-swappable across re-executions.
-    -- - Never freezes manual aiming when Silent Aim is OFF or bypassed:
-    --   always delegates live to Blox Fruits' original getter or live writes.
+    -- CHANNEL 1: ReplicatedStorage.Mouse LIVE PROXY
+    -- - 100% native passthrough when Silent Aim is OFF or bypassed (Soru/Flight/Dash).
+    -- - Hot-swappable across re-executions; preserves Blox Fruits' original metatable.
     -- ========================================================================
     do
         local rsMouseTbl = HookState.RSMouseTable
@@ -10470,7 +10327,6 @@ do
         if type(rsMouseTbl) == "table" then
             HookState.RSMouseTable = rsMouseTbl
 
-            -- Preserve Blox Fruits' genuine original metatable once across all runs
             if not HookState.RSMouseOrigSaved then
                 local curMt = getmetatable(rsMouseTbl)
                 if type(curMt) == "table" and rawget(curMt, "__BFProxyMt") ~= true then
@@ -10490,7 +10346,6 @@ do
                 HookState.RSMouseLiveShadow = liveShadow
             end
 
-            -- Move any existing raw keys into liveShadow so __index / __newindex stay live
             for k in pairs(RSMOUSE_INTERCEPT_KEYS) do
                 local rv = rawget(rsMouseTbl, k)
                 if rv ~= nil then
@@ -10609,7 +10464,6 @@ do
 
     -- ========================================================================
     -- CHANNEL 2: PlayerMouse __index HOOK (HOT-SWAPPABLE)
-    -- 100% passive when Silent Aim is OFF / bypassed; live target when ON.
     -- ========================================================================
     do
         local MOUSE_KEYS = { Hit = true, Target = true, Origin = true, UnitRay = true }
@@ -10661,7 +10515,7 @@ do
     end
 
     -- ========================================================================
-    -- CHANNEL 3: Util / Mouse / Moveset Helper Function Hooks (Update 31 Ready)
+    -- CHANNEL 3: Util / Mouse / Moveset Helper Function Hooks
     -- ========================================================================
     do
         if type(hookfunction) == "function" then
@@ -10744,10 +10598,10 @@ do
     end
 
     -- ========================================================================
-    -- CHANNELS 4, 5 & 6: __namecall MASTER HOOK (HOT-SWAPPABLE & ALL-DEVICE)
-    -- - Channel 4: Camera:ViewportPointToRay / ScreenPointToRay (Mobile & MovesetV2 Aim)
-    -- - Channel 5: Workspace:Raycast / FindPartOnRay* (Combat Rays >= 16 studs)
-    -- - Channel 6: FireServer / InvokeServer Aim Redirect + F-Move Tracker + NetHitAuth
+    -- CHANNELS 4 & 5: CLEAN __namecall HOOK (ZERO Workspace:Raycast HIJACK!)
+    -- - Channel 4: Camera:ViewportPointToRay / ScreenPointToRay (Lock Screen + Mobile + PC)
+    -- - Channel 5: FireServer / InvokeServer Aim Redirect + F-Move Tracker + NetHitAuth
+    -- - Workspace:Raycast & FindPartOnRay* are 100% UNTOUCHED -> Air Jump & Fruit VFX NEVER break!
     -- ========================================================================
     do
         if hookmetamethod and not HookState.NamecallHookInstalled then
@@ -10760,7 +10614,7 @@ do
 
                     local method = getnamecallmethod()
 
-                    -- CHANNEL 6: Remote FireServer / InvokeServer
+                    -- CHANNEL 5: Remote FireServer / InvokeServer
                     if method == "FireServer" or method == "InvokeServer" then
                         local args = { ... }
                         local n    = select("#", ...)
@@ -10769,8 +10623,6 @@ do
                             pcall(HookState.CaptureNetHitFn, self, args, n)
                         end
 
-                        -- Inspects combat remotes to track F-move/skill state;
-                        -- exits without modifying args whenever Silent Aim is OFF or bypassed
                         local allowFn    = HookState.RemoteAllowInstFn
                         local redirectFn = HookState.RedirectFn
                         if type(allowFn) == "function" and type(redirectFn) == "function" and allowFn(self) then
@@ -10786,6 +10638,7 @@ do
                     end
 
                     -- CHANNEL 4: Camera ViewportPointToRay / ScreenPointToRay
+                    -- Works identically with Lock Screen ON or OFF; strictly excludes Soru/Camera/Jump/Dash callers.
                     if HookState.Active and (method == "ViewportPointToRay" or method == "ScreenPointToRay") then
                         local cam = Workspace.CurrentCamera
                         if cam and rawequal(self, cam) then
@@ -10812,70 +10665,6 @@ do
                         return origNamecall(self, ...)
                     end
 
-                    -- CHANNEL 5: Workspace Raycast / FindPartOnRay* (Combat Rays >= 16 studs only)
-                    if HookState.Active and HookState.ToolKind == "Gun" and rawequal(self, Workspace) then
-                        if method == "Raycast" then
-                            local origin, direction, params = ...
-                            if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
-                                local dirMag = direction.Magnitude
-                                if dirMag >= 16 then
-                                    local readyFn  = HookState.ReadyFn
-                                    local callerFn = HookState.SafeRayCallerFn
-                                    local aimPosFn = HookState.AimPosFn
-                                    if type(readyFn) == "function"
-                                        and type(callerFn) == "function"
-                                        and type(aimPosFn) == "function"
-                                        and readyFn(false, true)
-                                        and callerFn()
-                                    then
-                                        local aimPos = aimPosFn(true)
-                                        if aimPos and aimPos ~= Vector3.zero then
-                                            local diff = aimPos - origin
-                                            if diff.Magnitude > 0.1 then
-                                                local newDir = diff.Unit * math.max(dirMag, diff.Magnitude + 8)
-                                                if setnamecallmethod then setnamecallmethod(method) end
-                                                return origNamecall(self, origin, newDir, params)
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                            if setnamecallmethod then setnamecallmethod(method) end
-                            return origNamecall(self, ...)
-                        elseif method == "FindPartOnRayWithIgnoreList"
-                            or method == "FindPartOnRayWithWhitelist"
-                            or method == "FindPartOnRay"
-                        then
-                            local rayArg = ...
-                            if typeof(rayArg) == "Ray" and rayArg.Direction.Magnitude >= 16 then
-                                local readyFn  = HookState.ReadyFn
-                                local callerFn = HookState.SafeRayCallerFn
-                                local aimPosFn = HookState.AimPosFn
-                                if type(readyFn) == "function"
-                                    and type(callerFn) == "function"
-                                    and type(aimPosFn) == "function"
-                                    and readyFn(false, true)
-                                    and callerFn()
-                                then
-                                    local aimPos = aimPosFn(true)
-                                    if aimPos and aimPos ~= Vector3.zero then
-                                        local diff = aimPos - rayArg.Origin
-                                        if diff.Magnitude > 0.1 then
-                                            local args   = { ... }
-                                            local n      = select("#", ...)
-                                            local newLen = math.max(rayArg.Direction.Magnitude, diff.Magnitude + 8)
-                                            args[1]      = Ray.new(rayArg.Origin, diff.Unit * newLen)
-                                            if setnamecallmethod then setnamecallmethod(method) end
-                                            return origNamecall(self, unpack(args, 1, n))
-                                        end
-                                    end
-                                end
-                            end
-                            if setnamecallmethod then setnamecallmethod(method) end
-                            return origNamecall(self, ...)
-                        end
-                    end
-
                     return origNamecall(self, ...)
                 end))
                 return origNamecall
@@ -10888,7 +10677,7 @@ do
         end
     end
 
-    -- Clean teardown when script stops or re-executes (restores native RS.Mouse metatable)
+    -- Clean teardown on script stop or re-execution (restores native RS.Mouse metatable)
     Session.OnStop(function()
         if HookState.RunToken == MyRunToken then
             HookState.Active             = false
@@ -10917,11 +10706,11 @@ do
         SilentAim.RestoreAutoRotate()
     end)
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-2 END: 6-CHANNEL HOOK LAYER (LIVE NATIVE PASSTHROUGH & ALL-DEVICE SILENT AIM)] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-2 END: CLEAN 5-CHANNEL HOOK LAYER (ZERO RAYCAST HIJACK)] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 7 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
+-- [PART 7 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
 -- Sections: [SECTION 12B - PART 3] ([12.11] -> [12.12])
--- (Live CacheEngine, Automatic 5-Layer F-Move & Mount InputGuard, Hold-Release & Public API)
+-- (Live CacheEngine, All-Device InputGuard, Frame-0 Touch Isolation & Public API)
 -- ============================================================================
 
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-3 START: LIVE CACHE ENGINE, ALL-DEVICE INPUT GUARD & PUBLIC API] >>>>>>>>>>>>>>>>>>>>
@@ -10931,7 +10720,6 @@ do
     local fnFindFirstChild        = Ctx.fnFindFirstChild
     local fnFindFirstChildOfClass = Ctx.fnFindFirstChildOfClass
     local fnGetAttribute          = Ctx.fnGetAttribute
-    local Env                     = Ctx.Env
     local Session                 = Ctx.Session
     local BF                      = Ctx.BF
     local Ballistics              = Ctx.Ballistics
@@ -11154,12 +10942,12 @@ do
             SA_State.IsChargingHold   = false
             SA_State.LastSkillRelTick = now
             if BF.IsAnyAimRoutingEnabled() and not flightActiveNow and not SilentAim.IsSoruActive() and not SilentAim.IsNormalDashing() then
-                Hooks.OnConfirmedAttackFire("Skill", 0.50)
+                Hooks.OnConfirmedAttackFire("Skill", 0.42)
             end
         end
         SA_State.WasToolHolding = toolHoldOn
 
-        -- 100% passive when Silent Aim & Camera Lock are OFF (zero interference with manual hold & turn!)
+        -- 100% passive when Silent Aim & Camera Lock are OFF
         if not BF.IsAnyAimRoutingEnabled() or State.AutoSafeActive or AntiHacker.Active then
             if SA_Cache.Active or FastHook.Ready or HookState.Active then
                 SilentAim.Clear()
@@ -11167,11 +10955,11 @@ do
             return
         end
 
-        -- Pick live target (respects Ignore Friends, Allies, SafeZones, AimTarget, FOV/360)
+        -- Pick live target (matches Radar lock & Red Line across full AimRange)
         local target = nil
         if Config.CameraLock then
             local lockT = State.LockedTarget
-            if lockT and Core.IsTargetAllowedByAimMode(lockT) and Core.IsPlayerAlive(lockT) and Core.CanTargetPlayer(lockT) then
+            if lockT and Core.IsPlayerAlive(lockT) and (lockT == State.ManualSelectedTarget or (Core.IsTargetAllowedByAimMode(lockT) and Core.CanTargetPlayer(lockT))) then
                 target = lockT
             else
                 target = Core.GetBestTarget()
@@ -11279,7 +11067,7 @@ do
         FastHook.OriginLookCF      = origCF
         FastHook.AimPart           = aimPart
 
-        -- Update HookState (Bypassed immediately during Soru, Normal Dash, or Non-Damaging F Flight/Mount)
+        -- Update HookState (Always live when Silent Aim is ON & not bypassed by Soru / Dash / Flight)
         local bypassed = flightActiveNow or Hooks.IsBypassedActionNow()
         HookState.Active             = true
         HookState.ApplySkills        = SilentCfg.ApplySkills
@@ -11302,14 +11090,13 @@ do
             end
         end
 
-        -- Sync tool aim values ONLY while Silent Aim is active and not bypassed
-        if HookState.AllowMouseOverride and (FastHook.IsAttacking or SA_State.IsChargingHold or (now - (SA_State.ArmedSkillTick or 0)) <= 0.45) then
+        if HookState.AllowMouseOverride and (hasTool or Config.CameraLock == true) then
             SilentAim.SyncToolAimValues(predPos, hitCF, aimPart)
         end
     end
 
     -- ========================================================================
-    -- [12.12] ALL-DEVICE PC & MOBILE INPUT GUARD (5-LAYER F-MOVE & MOUNT WATCHER)
+    -- [12.12] ALL-DEVICE PC & MOBILE INPUT GUARD (FRAME-0 ISOLATION & TOUCH-END CLEANER)
     -- ========================================================================
     do
         local SKILL_KEY_MAP = {
@@ -11329,15 +11116,124 @@ do
             return false
         end
 
-        -- PC Keyboard & Mouse Listeners
+        local function NormalizeBtnToken(str)
+            local s = string.lower(tostring(str or ""))
+            s = string.gsub(s, "[%[%]()%s]+", "")
+            return s
+        end
+
+        -- Frame-0 Touch UI Hit Classifier (instantly isolates Flash Step, Jump & Dash on mobile)
+        local function ClassifyTouchGuiHit(pos)
+            local pGui = fnFindFirstChildOfClass(LocalPlayer, "PlayerGui")
+            if not pGui then return "WORLD", nil end
+            local ok, objs = pcall(pGui.GetGuiObjectsAtPosition, pGui, pos.X, pos.Y)
+            if not ok or type(objs) ~= "table" then return "WORLD", nil end
+
+            local sawSkillKey = nil
+            for i = 1, #objs do
+                local obj = objs[i]
+                if obj and obj.Visible then
+                    if IsOurHubGuiObject(obj) then
+                        return "HUB", nil
+                    end
+                    local cur = obj
+                    for _ = 1, 5 do
+                        if not cur or cur == pGui then break end
+                        local low = string.lower(cur.Name or "")
+                        local txt = (cur:IsA("TextLabel") or cur:IsA("TextButton")) and string.lower(cur.Text or "") or ""
+                        local tok = NormalizeBtnToken(cur.Name)
+                        local ttx = NormalizeBtnToken(txt)
+
+                        if string.find(low, "soru", 1, true) or string.find(low, "flash", 1, true)
+                            or string.find(txt, "soru", 1, true) or string.find(txt, "flash", 1, true)
+                        then
+                            return "SORU", nil
+                        elseif string.find(low, "jump", 1, true) or string.find(txt, "jump", 1, true) then
+                            return "JUMP", nil
+                        elseif string.find(low, "dash", 1, true) or ttx == "dash" then
+                            return "DASH", nil
+                        elseif string.find(low, "shiftlock", 1, true)
+                            or string.find(low, "mouselock", 1, true)
+                            or string.find(low, "lockbutton", 1, true)
+                            or string.find(low, "lockview", 1, true)
+                            or string.find(low, "thumbstick", 1, true)
+                            or string.find(low, "backpack", 1, true)
+                            or string.find(low, "hotbar", 1, true)
+                            or string.find(low, "chat", 1, true)
+                            or string.find(low, "topbar", 1, true)
+                        then
+                            return "UI_IGNORE", nil
+                        end
+
+                        if not sawSkillKey then
+                            for _, kStr in ipairs({ tok, ttx }) do
+                                if kStr == "z" or kStr == "skillz" or kStr == "movez" or string.sub(kStr, 1, 2) == "z-" then sawSkillKey = "Z"
+                                elseif kStr == "x" or kStr == "skillx" or kStr == "movex" or string.sub(kStr, 1, 2) == "x-" then sawSkillKey = "X"
+                                elseif kStr == "c" or kStr == "skillc" or kStr == "movec" or string.sub(kStr, 1, 2) == "c-" then sawSkillKey = "C"
+                                elseif kStr == "v" or kStr == "skillv" or kStr == "movev" or string.sub(kStr, 1, 2) == "v-" then sawSkillKey = "V"
+                                elseif kStr == "f" or kStr == "skillf" or kStr == "movef" or string.sub(kStr, 1, 2) == "f-" then sawSkillKey = "F" end
+                            end
+                        end
+
+                        cur = cur.Parent
+                    end
+                end
+            end
+
+            if sawSkillKey then
+                return "SKILL", sawSkillKey
+            end
+            return "UI_OTHER", nil
+        end
+
+        -- PC Keyboard, PC Mouse & Frame-0 Mobile Touch Listeners
         Session.Bind(UserInputService.InputBegan, function(input, gp)
+            local now = os.clock()
+
+            -- Mobile Touch Frame-0 Guard (runs even when gp == true so UI buttons are detected on frame 0)
+            if input.UserInputType == Enum.UserInputType.Touch then
+                if gp then
+                    local kind, sKey = ClassifyTouchGuiHit(input.Position)
+                    if kind == "SORU" then
+                        SilentAim.MarkSoruPressed(0.65)
+                    elseif kind == "JUMP" then
+                        SilentAim.MarkJumpBypass(0.28)
+                    elseif kind == "DASH" then
+                        SilentAim.MarkNormalDash(0.38)
+                    elseif kind == "SKILL" and sKey then
+                        if sKey == "F" then
+                            SA_State.LastFPressTick = now
+                            if SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
+                                SA_State.IsHoldingMobileSkill = true
+                                SA_State.IsChargingHold       = true
+                                SilentAim.MarkFMovePressed(false)
+                                SilentAim.ArmSkillInput("F", 0.95)
+                            else
+                                SilentAim.MarkFMovePressed(true)
+                                SilentAim.RestoreAutoRotate()
+                            end
+                        else
+                            SA_State.IsHoldingMobileSkill = true
+                            SA_State.IsChargingHold       = true
+                            SA_State.LastNonFActionTick   = now
+                            SilentAim.ArmSkillInput(sKey, 0.95)
+                        end
+                    end
+                else
+                    -- World tap (works with Lock Screen green dot ON or OFF)
+                    if HookState.ToolKind == "Fruit" then
+                        SA_State.LastManualFruitM1Tick = now
+                    end
+                end
+                return
+            end
+
             if gp then return end
             if UserInputService:GetFocusedTextBox() ~= nil then return end
 
-            local kc  = input.KeyCode
-            local now = os.clock()
+            local kc = input.KeyCode
 
-            -- Z / X / C / V Combat Skills (clear flight block, arm skill, never touch AutoRotate)
+            -- Z / X / C / V Combat Skills
             local sk = SKILL_KEY_MAP[kc]
             if sk then
                 SA_State.IsChargingHold     = true
@@ -11362,21 +11258,21 @@ do
 
             -- Normal Dash (Q)
             if kc == Enum.KeyCode.Q then
-                SilentAim.MarkNormalDash(0.36)
+                SilentAim.MarkNormalDash(0.38)
                 return
             end
 
             -- Ability Bypass Keys (E / J / R / T / Y)
             if Hooks.AbilityBypassKeys and Hooks.AbilityBypassKeys[kc] then
                 if kc == Enum.KeyCode.R then
-                    SilentAim.MarkSoruPressed(0.55)
+                    SilentAim.MarkSoruPressed(0.65)
                 else
                     HookState.AbilityBypassUntil = now + 0.42
                 end
                 return
             end
 
-            -- PC Left Click (Gun M1 / Fruit M1 — Fruit M1s never open GunRayWindow or snap HRP)
+            -- PC Left Click (Gun M1 fires snap; Fruit M1 NEVER snaps HRP or jams combo)
             if input.UserInputType == Enum.UserInputType.MouseButton1 then
                 SA_State.LastNonFActionTick = now
                 local tKind = HookState.ToolKind
@@ -11387,18 +11283,38 @@ do
                 if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return end
 
                 if tKind == "Gun" and SilentCfg.ApplyGunsM1 then
-                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.45)
-                    HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
-                    Hooks.OnConfirmedAttackFire("Gun", 0.22)
-                elseif tKind == "Fruit" and SilentCfg.AllowFruitM1 then
-                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.35)
+                    Hooks.OnConfirmedAttackFire("Gun", 0.20)
                 end
             end
         end)
 
         Session.Bind(UserInputService.InputEnded, function(input)
-            local kc  = input.KeyCode
             local now = os.clock()
+
+            -- Universal Touch-End Hold Reset: clears mobile hold even if finger slid off the skill button!
+            if input.UserInputType == Enum.UserInputType.Touch then
+                if SA_State.IsHoldingMobileSkill or SA_State.IsChargingHold then
+                    SA_State.IsHoldingMobileSkill = false
+                    SA_State.IsChargingHold       = false
+                    HookState.ToolHolding         = false
+                    SA_State.LastSkillRelTick     = now
+                    if BF.IsAnyAimRoutingEnabled()
+                        and not SilentAim.IsSoruActive()
+                        and not SilentAim.IsFlightActive()
+                        and not SilentAim.IsNormalDashing()
+                    then
+                        local curKey = SA_State.ActiveSkillKey or SA_State.ArmedSkillKey
+                        if curKey == "Z" or curKey == "X" or curKey == "C" or curKey == "V"
+                            or (curKey == "F" and SilentAim.ShouldAimFMoveNow(HookState.EquippedTool))
+                        then
+                            Hooks.OnConfirmedAttackFire("Skill", 0.40)
+                        end
+                    end
+                end
+                return
+            end
+
+            local kc = input.KeyCode
 
             -- Hold-Release Fire Trigger (snaps right as CDK X / held skills release)
             local sk = SKILL_KEY_MAP[kc]
@@ -11409,7 +11325,7 @@ do
                 SA_State.LastNonFActionTick = now
                 if BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsFlightActive() and not SilentAim.IsNormalDashing() then
                     SA_State.ActiveSkillKey = sk
-                    Hooks.OnConfirmedAttackFire("Skill", 0.48)
+                    Hooks.OnConfirmedAttackFire("Skill", 0.42)
                 end
                 return
             end
@@ -11423,23 +11339,23 @@ do
                 SilentAim.MarkFMoveReleased()
                 if not wasBlocked and BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsNormalDashing() then
                     SA_State.ActiveSkillKey = "F"
-                    Hooks.OnConfirmedAttackFire("Skill", 0.38)
+                    Hooks.OnConfirmedAttackFire("Skill", 0.36)
                 end
                 return
             end
         end)
 
-        -- Mobile Skill (Z/X/C/V), F-Move, Soru & Dash Button Hook System
-        local function NormalizeBtnToken(str)
-            local s = string.lower(tostring(str or ""))
-            s = string.gsub(s, "[%[%]()%s]+", "")
-            return s
-        end
-
+        -- Upgraded Mobile Skill (Z/X/C/V), F-Move, Soru & Dash Button Hook System (Checks Parent Names Too!)
         local function DetectMobileButtonRole(btn)
             if not btn or not btn:IsA("GuiButton") or IsOurHubGuiObject(btn) then return nil end
 
             local tokens = { NormalizeBtnToken(btn.Name) }
+            if btn.Parent and btn.Parent ~= game then
+                table.insert(tokens, NormalizeBtnToken(btn.Parent.Name))
+                if btn.Parent.Parent and btn.Parent.Parent ~= game then
+                    table.insert(tokens, NormalizeBtnToken(btn.Parent.Parent.Name))
+                end
+            end
             if btn:IsA("TextButton") and btn.Text ~= "" then
                 table.insert(tokens, NormalizeBtnToken(btn.Text))
             end
@@ -11458,7 +11374,6 @@ do
                 end
             end
 
-            -- Match Z / X / C / V / F inside Blox Fruits' mobile Skills / ContextAction UI
             local par       = btn.Parent
             local inSkillUI = false
             while par and par ~= game do
@@ -11479,11 +11394,11 @@ do
             if inSkillUI then
                 for i = 1, #tokens do
                     local t = tokens[i]
-                    if t == "z" or t == "skillz" or t == "movez" then return "Z"
-                    elseif t == "x" or t == "skillx" or t == "movex" then return "X"
-                    elseif t == "c" or t == "skillc" or t == "movec" then return "C"
-                    elseif t == "v" or t == "skillv" or t == "movev" then return "V"
-                    elseif t == "f" or t == "skillf" or t == "movef" then return "F" end
+                    if t == "z" or t == "skillz" or t == "movez" or string.sub(t, 1, 2) == "z-" then return "Z"
+                    elseif t == "x" or t == "skillx" or t == "movex" or string.sub(t, 1, 2) == "x-" then return "X"
+                    elseif t == "c" or t == "skillc" or t == "movec" or string.sub(t, 1, 2) == "c-" then return "C"
+                    elseif t == "v" or t == "skillv" or t == "movev" or string.sub(t, 1, 2) == "v-" then return "V"
+                    elseif t == "f" or t == "skillf" or t == "movef" or string.sub(t, 1, 2) == "f-" then return "F" end
                 end
             end
 
@@ -11498,7 +11413,7 @@ do
                 SA_State.HookedSoruButtons[btn] = true
                 Session.Bind(btn.InputBegan, function(inp)
                     if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
-                        SilentAim.MarkSoruPressed(0.55)
+                        SilentAim.MarkSoruPressed(0.65)
                     end
                 end)
                 Session.Bind(btn.InputEnded, function(inp)
@@ -11564,13 +11479,13 @@ do
                     SilentAim.MarkFMoveReleased()
                     if not wasBlocked and BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsNormalDashing() then
                         SA_State.ActiveSkillKey = "F"
-                        Hooks.OnConfirmedAttackFire("Skill", 0.42)
+                        Hooks.OnConfirmedAttackFire("Skill", 0.38)
                     end
                 else
                     SA_State.LastNonFActionTick = now
                     if BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsFlightActive() and not SilentAim.IsNormalDashing() then
                         SA_State.ActiveSkillKey = role
-                        Hooks.OnConfirmedAttackFire("Skill", 0.50)
+                        Hooks.OnConfirmedAttackFire("Skill", 0.42)
                     end
                 end
             end)
@@ -11588,7 +11503,6 @@ do
                     return
                 end
 
-                -- Watch dynamic mobile button templates whose text updates after spawn
                 local function WatchLabel(obj)
                     if not obj or WatchedMobileTextObjs[obj] then return end
                     if obj:IsA("TextLabel") or obj:IsA("TextButton") then
@@ -11632,7 +11546,7 @@ do
             end)
         end)
 
-        -- Local Character Mount/Flight & Animator Watcher (Extra Future-Proof Safety Layer)
+        -- Local Character Mount/Flight & Animator Watcher
         function InputGuard.AttachCharacter(char)
             SA_State.IsHoldingMobileSkill  = false
             SA_State.IsChargingHold        = false
@@ -11643,7 +11557,6 @@ do
             SA_State.SkillAutoRotateLocked = false
             if not char then return end
 
-            -- Instant mount/ride child detection (catches Love Flamingo, Clouds, Wings even if UI changes!)
             Session.Bind(char.ChildAdded, function()
                 if Ballistics.HasPureFlightMountOnChar(char) then
                     SilentAim.MarkFMovePressed(true)
@@ -11669,7 +11582,9 @@ do
                 Session.Bind(animator.AnimationPlayed, function(track)
                     if not BF.IsAnyAimRoutingEnabled() or not FastHook.Ready then return end
                     if SA_State.IsChargingHold or HookState.ToolHolding then return end
-                    if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return end
+                    if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() or SilentAim.IsJumpBypassActive() then
+                        return
+                    end
 
                     local now = os.clock()
                     if (now - (SA_State.ArmedSkillTick or 0)) <= 0.45 and now >= (SA_State.ConfirmedFireEndTick or 0) then
@@ -11685,7 +11600,7 @@ do
                             and not string.find(aName, "sit", 1, true)
                             and not string.find(aName, "ride", 1, true)
                         then
-                            Hooks.OnConfirmedAttackFire("Skill", 0.36)
+                            Hooks.OnConfirmedAttackFire("Skill", 0.34)
                         end
                     end
                 end)
@@ -11718,12 +11633,12 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-3 END: LIVE CACHE ENGINE, ALL-DEVICE INPUT GUARD & PUBLIC API] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [PART 8 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
--- Sections: [SECTION 13] Guarded Master Loops, BindToRenderStep Camera Lock,
---           TP Engine, Auto Haki/V3/V4, Team Persistence, Keybinds, Chat & Shutdown
+-- [PART 8 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v13 / UPDATE 31)
+-- Sections: [SECTION 13] Guarded Master Loops, Smooth BindToRenderStep Red Line
+--           & Camera Lock, TP Engine, Auto Haki/V3/V4, Keybinds, Chat & Shutdown
 -- ============================================================================
 
--- >>>>>>>>>>>>>>>>>>>> [SECTION 13 START: GUARDED MASTER LOOPS, INPUTS & FULL SHUTDOWN] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 13 START: GUARDED MASTER LOOPS, SMOOTH RED LINE, INPUTS & FULL SHUTDOWN] >>>>>>>>>>>>>>>>>>>>
 do
     -- ========================================================================
     -- [13.1] CHARACTER LIFECYCLE, AUTO-REHOOK & TEAM PERSISTENCE
@@ -11868,11 +11783,10 @@ do
     end))
 
     -- ========================================================================
-    -- [13.2] RENDERSTEPPED & BINDTORENDERSTEP: UPGRADED CAMERA LOCK, FOV & SILENT AIM STEP
+    -- [13.2] BINDTORENDERSTEP CAMERA LOCK, SMOOTH PER-FRAME RED LINE & SILENT STEP
     -- ========================================================================
-    local lastVisualUpdateTick = 0
-    local smoothedCamAimPos    = nil
-    local lastCamTargetKey     = nil
+    local smoothedCamAimPos = nil
+    local lastCamTargetKey  = nil
 
     local function ComputeLiveCameraAimPoint(target, camPos)
         local tChar = Core.GetCharacter(target)
@@ -11908,7 +11822,7 @@ do
         return basePos
     end
 
-    -- Runs immediately AFTER Roblox's CameraModule (Camera + 1) so mobile touch & Shift Lock never fight it
+    -- Camera Lock runs right after Roblox CameraModule (Camera + 1)
     pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpCamLock")
     RunService:BindToRenderStep("BloxFruitPvpCamLock", Enum.RenderPriority.Camera.Value + 1, function(dt)
         if not State.Running then
@@ -11930,12 +11844,12 @@ do
 
         pcall(function()
             local target = State.LockedTarget
-            if not target
-                or not Core.IsTargetAllowedByAimMode(target)
-                or not Core.IsPlayerAlive(target)
-                or (not Core.IsMobTarget(target) and Core.IsPlayerAlliedOrTeammate(target))
-                or (not Core.CanTargetPlayer(target) and target ~= State.ManualSelectedTarget)
-            then
+            local validLock = target
+                and Core.IsPlayerAlive(target)
+                and (not Core.IsMobTarget(target) and not Core.IsPlayerAlliedOrTeammate(target) or Core.IsMobTarget(target))
+                and (target == State.ManualSelectedTarget or (Core.IsTargetAllowedByAimMode(target) and Core.CanTargetPlayer(target)))
+
+            if not validLock then
                 target             = Core.GetBestTarget()
                 State.LockedTarget = target
             end
@@ -11955,7 +11869,6 @@ do
                 return
             end
 
-            -- Reset smoothing cleanly if target swapped or teleported far
             local tKey = Core.GetTargetKey(target)
             if not smoothedCamAimPos or lastCamTargetKey ~= tKey or (liveAimPt - smoothedCamAimPos).Magnitude > 36 then
                 smoothedCamAimPos = liveAimPt
@@ -11975,12 +11888,24 @@ do
         end)
     end)
 
+    -- Smooth Per-Frame HRP-Welded Red Line & Sphere (Camera + 2, zero vibration, zero teleport lag)
+    pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
+    RunService:BindToRenderStep("BloxFruitPvpRedLine", Enum.RenderPriority.Camera.Value + 2, function()
+        if not State.Running then
+            pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
+            return
+        end
+        if Visuals and Visuals.UpdateTargetVisualizers then
+            pcall(Visuals.UpdateTargetVisualizers, State.VisualLineTarget)
+        end
+    end)
+
     Core.TrackConn(RunService.RenderStepped:Connect(function()
         if not State.Running then return end
 
         local now = os.clock()
 
-        -- Keep FOV Circle snapped to Middle / Mouse / Target
+        -- Snap FOV Circle smoothly to Middle / Mouse / Target
         if Config.ShowFOV and UI.FOVCircleFrame then
             pcall(function()
                 UI.FOVCircleFrame.Visible = not State.GuiHiddenByChat
@@ -11992,17 +11917,9 @@ do
             end)
         end
 
-        -- High-frequency Silent Aim cache + 3D aerial rotator update
+        -- High-frequency Silent Aim cache + drag-free rotator update
         if SilentAim and SilentAim.Step then
             pcall(SilentAim.Step, now)
-        end
-
-        -- Target Red Line / Sphere visualizer update
-        if (now - lastVisualUpdateTick) >= 0.03 then
-            lastVisualUpdateTick = now
-            if Visuals and Visuals.UpdateTargetVisualizers then
-                pcall(Visuals.UpdateTargetVisualizers, State.VisualLineTarget)
-            end
         end
     end))
 
@@ -12122,7 +12039,7 @@ do
             end
         end
 
-        -- 2. Live Target Selection & Top Banner Badge Update
+        -- 2. Live Target Selection & Top Banner Badge Update (Red Line & Silent Aim stay 100% synced)
         if (now - lastTargetPollTick) >= 0.08 then
             lastTargetPollTick = now
             pcall(function()
@@ -12248,8 +12165,8 @@ do
             pcall(Core.UpdateWalkOnWater, true)
         end
 
-        -- 12. Independent 360° Attack Aura
-        if Config.AttackAura and (now - (State.LastAttackTick or 0)) >= math.clamp(tonumber(Config.FastAttackDelay) or 0.055, 0.035, 0.25) then
+        -- 12. Independent 360° Attack Aura (Fruit-M1-Safe)
+        if Config.AttackAura and (now - (State.LastAttackTick or 0)) >= math.clamp(tonumber(Config.FastAttackDelay) or 0.065, 0.045, 0.25) then
             State.LastAttackTick = now
             if Aura and Aura.ExecuteFastAttack then
                 pcall(Aura.ExecuteFastAttack)
@@ -12348,6 +12265,7 @@ do
         ClearLocalCharConns()
 
         pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpCamLock")
+        pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLine")
 
         local env = getgenv()
         for _, stopKey in ipairs({
@@ -12394,501 +12312,10 @@ do
     -- Startup toast
     if UI.Notify then
         UI.Notify(
-            "Blox fruit-Pvp",
+            "Blox fruit-Pvp v13",
             State.LoadedFromSave and "Loaded saved config · Ready!" or "Ready · Tap V to open.",
             2.8
         )
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, INPUTS & FULL SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
--- ============================================================================
--- [SINGLE DROP-IN PATCH] SMOOTH RED LINE, FULL-RANGE AIM & LOCK-SCREEN FIX
--- Paste once at the very bottom of File 12.lua (below SECTION 13 END)
--- ============================================================================
-do
-    local Ctx = SilentAim and SilentAim._Ctx
-    if not Ctx then return end
-
-    local Session                 = Ctx.Session
-    local BF                      = Ctx.BF
-    local Predictor               = Ctx.Predictor
-    local Hooks                   = Ctx.Hooks
-    local SilentCfg               = Ctx.SilentCfg
-    local SA_State                = Ctx.SA_State
-    local SA_Cache                = Ctx.SA_Cache
-    local FastHook                = Ctx.FastHook
-    local HookState               = Ctx.HookState
-    local fnIsA                   = Ctx.fnIsA
-    local fnFindFirstChild        = Ctx.fnFindFirstChild
-    local fnFindFirstChildOfClass = Ctx.fnFindFirstChildOfClass
-
-    -- 1. SMOOTH ZERO-VIBRATION RED LINE (WELDED TO HRP, UPDATES EVERY FRAME)
-    pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
-
-    local TargetSphereAdorn = VisualsFolder:FindFirstChild("BFTargetSphere")
-    local TargetLineAdorn   = VisualsFolder:FindFirstChild("BFTargetLine")
-    local TargetRedBeam     = WorldVisualsFolder:FindFirstChild("BFRedBeam")
-
-    function Visuals.UpdateTargetVisualizers(targetObj)
-        if TargetRedBeam then
-            TargetRedBeam.Enabled = false
-        end
-
-        if State.GuiHiddenByChat or not State.IsLocalAlive then
-            if TargetSphereAdorn then TargetSphereAdorn.Visible = false end
-            if TargetLineAdorn then TargetLineAdorn.Visible = false end
-            return
-        end
-
-        if targetObj then
-            if targetObj ~= State.ManualSelectedTarget and not Core.IsTargetAllowedByAimMode(targetObj) then
-                targetObj = nil
-            elseif not Core.IsMobTarget(targetObj) and Core.IsPlayerAlliedOrTeammate(targetObj) then
-                targetObj = nil
-            end
-        end
-
-        local myHrp = Core.GetRootPart(LocalPlayer)
-        local tChar = targetObj and Core.GetCharacter(targetObj)
-        local tHrp  = targetObj and Core.GetRootPart(targetObj)
-        local tHum  = targetObj and Core.GetHumanoid(targetObj)
-
-        if not myHrp or not tChar or not tHrp or not tHum or tHum.Health <= 0.5 then
-            if TargetSphereAdorn then
-                TargetSphereAdorn.Visible = false
-                TargetSphereAdorn.Adornee = nil
-            end
-            if TargetLineAdorn then
-                TargetLineAdorn.Visible = false
-                TargetLineAdorn.Adornee = nil
-            end
-            return
-        end
-
-        if TargetSphereAdorn then
-            if Config.DrawSphere then
-                TargetSphereAdorn.Adornee = tHrp
-                TargetSphereAdorn.Visible = true
-            else
-                TargetSphereAdorn.Visible = false
-            end
-        end
-
-        if TargetLineAdorn then
-            if Config.DrawRedLine then
-                local localEnd = myHrp.CFrame:PointToObjectSpace(tHrp.Position)
-                local dist     = localEnd.Magnitude
-                if dist > 0.05 then
-                    local unitLocal = localEnd / dist
-                    local upVec     = (math.abs(unitLocal.Y) > 0.99) and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
-                    TargetLineAdorn.Adornee = myHrp
-                    TargetLineAdorn.Size    = Vector3.new(0.06, 0.06, dist)
-                    TargetLineAdorn.CFrame  = CFrame.lookAt(Vector3.zero, localEnd, upVec) * CFrame.new(0, 0, -dist * 0.5)
-                    TargetLineAdorn.Visible = true
-                else
-                    TargetLineAdorn.Visible = false
-                end
-            else
-                TargetLineAdorn.Visible = false
-            end
-        end
-    end
-    Core.UpdateTargetVisualizers = Visuals.UpdateTargetVisualizers
-
-    RunService:BindToRenderStep("BloxFruitPvpRedLineSmooth", Enum.RenderPriority.Camera.Value + 2, function()
-        if not State.Running then
-            pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
-            return
-        end
-        pcall(Visuals.UpdateTargetVisualizers, State.VisualLineTarget)
-    end)
-
-    Session.OnStop(function()
-        pcall(RunService.UnbindFromRenderStep, RunService, "BloxFruitPvpRedLineSmooth")
-    end)
-
-    -- 2. FULL-RANGE TARGET SYNC (RADAR + RED LINE + SILENT AIM ALWAYS MATCH)
-    function Core.GetBestTarget()
-        if not State.IsLocalAlive then return nil end
-        local myHrp = Core.GetRootPart(LocalPlayer)
-        if not myHrp then return nil end
-        local myPos      = myHrp.Position
-        local maxRange   = Config.AimRange or 900
-        local aimMode    = Config.AimTarget or "Player"
-        local requireFOV = (Config.SilentAimMode == "FOV" and Config.ShowFOV)
-
-        if Config.TPToTarget then
-            local sticky = State.TPStickyTarget
-            if sticky and Core.IsTargetAllowedByAimMode(sticky) and Core.IsPlayerAlive(sticky) then
-                if Core.CanTargetPlayer(sticky) or sticky == State.ManualSelectedTarget then return sticky end
-            end
-            local nextTP = (State.VisualLineTarget
-                and Core.IsTargetAllowedByAimMode(State.VisualLineTarget)
-                and Core.IsPlayerAlive(State.VisualLineTarget)
-                and Core.CanTargetPlayer(State.VisualLineTarget))
-                and State.VisualLineTarget
-                or Core.GetNearestTarget()
-            State.TPStickyTarget = nextTP
-            return nextTP
-        end
-
-        -- Priority 1: Manual Radar Target (full AimRange, ignores FOV)
-        if State.ManualSelectedTarget then
-            if Core.IsPlayerAlive(State.ManualSelectedTarget) then
-                local canHitManual, st = Core.CanTargetPlayer(State.ManualSelectedTarget)
-                if canHitManual and st ~= "Disable Pvp" then
-                    local mHrp = Core.GetRootPart(State.ManualSelectedTarget)
-                    if mHrp and (myPos - mHrp.Position).Magnitude <= maxRange then
-                        return State.ManualSelectedTarget
-                    end
-                end
-            else
-                State.ManualSelectedTarget = nil
-            end
-        end
-
-        if State.LockedTarget then
-            if Core.IsTargetAllowedByAimMode(State.LockedTarget) and Core.IsPlayerAlive(State.LockedTarget) and Core.CanTargetPlayer(State.LockedTarget) then
-                local tHrp = Core.GetRootPart(State.LockedTarget)
-                if tHrp and (myPos - tHrp.Position).Magnitude <= maxRange then return State.LockedTarget end
-            end
-            State.LockedTarget      = nil
-            State.CameraLockedPoint = nil
-        end
-
-        local bestFOV, distFOV = nil, maxRange + 1
-        local bestAny, distAny = nil, maxRange + 1
-
-        if aimMode == "Player" or aimMode == "Both" then
-            for _, plr in ipairs(Core.GetAllCandidatePlayers()) do
-                if Core.CanTargetPlayer(plr) then
-                    local tHrp = Core.GetRootPart(plr)
-                    if tHrp then
-                        local d = (myPos - tHrp.Position).Magnitude
-                        if d <= maxRange then
-                            if d < distAny then distAny = d; bestAny = plr end
-                            if Core.IsWithinFOVCircle(tHrp.Position) and d < distFOV then distFOV = d; bestFOV = plr end
-                        end
-                    end
-                end
-            end
-        end
-
-        if aimMode == "Mob" or aimMode == "Both" then
-            for _, mob in ipairs(Core.GetAllCandidateMobs()) do
-                if not State.BlacklistedTargets[mob] then
-                    local mHrp = Core.GetRootPart(mob)
-                    if mHrp then
-                        local d = (myPos - mHrp.Position).Magnitude
-                        if d <= maxRange then
-                            if d < distAny then distAny = d; bestAny = mob end
-                            if Core.IsWithinFOVCircle(mHrp.Position) and d < distFOV then distFOV = d; bestFOV = mob end
-                        end
-                    end
-                end
-            end
-        end
-
-        return (requireFOV and bestFOV) or bestAny
-    end
-
-    -- 3. FULL-RANGE CLEAN FRUIT M1 OVERRIDE (NO 280-STUD CAP, ZERO PARTICLE LAG)
-    local prevRedirectFn = HookState.RedirectFn
-    HookState.RedirectFn = function(selfInst, method, args, n)
-        if selfInst and selfInst.Name == "LeftClickRemote" then
-            local now = os.clock()
-            SA_State.LastNonFActionTick    = now
-            SA_State.LastManualFruitM1Tick = now
-
-            if not HookState.Active or HookState.HasCombatTool ~= true then return false end
-            if not SilentAim.IsTargetValid() or Hooks.IsBypassedActionNow() then return false end
-            if not Config.CameraLock and not SilentCfg.AllowFruitM1 then return false end
-            if not Hooks.IsSilentHookReady(false, false) then return false end
-
-            local maxM1Dist = math.max(Config.AimRange or 900, 900)
-            if (tonumber(HookState.TargetDist) or math.huge) > maxM1Dist then return false end
-
-            local aimPos = Hooks.GetAimPosForHook(false)
-            if not aimPos then return false end
-
-            local rootPos = (typeof(HookState.RootPos) == "Vector3" and HookState.RootPos ~= Vector3.zero) and HookState.RootPos or HookState.ShotOrigin
-            local aimDir  = aimPos - rootPos
-            if aimDir.Magnitude <= 0.01 then return false end
-            local aimUnit = aimDir.Unit
-
-            local a1 = args[1]
-            if typeof(a1) == "Vector3" then
-                local mag = a1.Magnitude
-                if mag >= 0.01 and mag <= 1.15 then
-                    args[1] = aimUnit
-                    return true
-                elseif mag > 1.15 and mag <= 500 and (a1 - rootPos).Magnitude > 900 then
-                    args[1] = aimUnit * mag
-                    return true
-                elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 2500 then
-                    args[1] = aimPos
-                    return true
-                end
-            elseif typeof(a1) == "CFrame" then
-                args[1] = CFrame.lookAt(a1.Position, aimPos)
-                return true
-            end
-            return false
-        end
-
-        if type(prevRedirectFn) == "function" then
-            return prevRedirectFn(selfInst, method, args, n)
-        end
-        return false
-    end
-
-    -- 4. FRAME-0 LOCK-SCREEN & NON-LOCK-SCREEN AIM TRIGGER + STUCK-HOLD CLEANER
-    local function OpenCombatWindowInstant(dur, isGun)
-        if not BF.IsAnyAimRoutingEnabled() or not HookState.HasCombatTool or not FastHook.Ready then return end
-        if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return end
-
-        local now = os.clock()
-        HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + (dur or 0.65))
-        if isGun or HookState.ToolKind == "Gun" then
-            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + math.min(dur or 0.60, 0.60))
-        end
-
-        local liveAim = Predictor.GetLiveSubFramePos(isGun or HookState.ToolKind == "Gun")
-        if liveAim and liveAim ~= Vector3.zero then
-            local diff   = liveAim - SA_Cache.OriginPos
-            local uDir   = (diff.Magnitude > 0.001) and diff.Unit or SA_Cache.UnitDir
-            local liveCF = CFrame.lookAt(liveAim, liveAim + uDir)
-            SA_Cache.TargetPos = liveAim
-            SA_Cache.HitCFrame = liveCF
-            SA_Cache.UnitDir   = uDir
-            SilentAim.SyncToolAimValues(liveAim, liveCF, SA_Cache.AimPart)
-        end
-    end
-
-    -- Hook Tool.Activated (catches every weapon/fruit/gun tap in Lock Screen & normal mode!)
-    local HookedActTools = setmetatable({}, { __mode = "k" })
-    local function WatchToolActivated(tool)
-        if not tool or not fnIsA(tool, "Tool") or HookedActTools[tool] then return end
-        HookedActTools[tool] = true
-        Session.Bind(tool.Activated, function()
-            if HookState.ToolKind == "Fruit" then
-                SA_State.LastManualFruitM1Tick = os.clock()
-            end
-            OpenCombatWindowInstant(0.65, HookState.ToolKind == "Gun")
-        end)
-    end
-
-    local function WatchCharTools(char)
-        if not char then return end
-        local eq = fnFindFirstChildOfClass(char, "Tool")
-        if eq then WatchToolActivated(eq) end
-        Session.Bind(char.ChildAdded, function(ch)
-            if fnIsA(ch, "Tool") then WatchToolActivated(ch) end
-        end)
-    end
-    if LocalPlayer.Character then WatchCharTools(LocalPlayer.Character) end
-    Session.Bind(LocalPlayer.CharacterAdded, WatchCharTools)
-
-    local function NormToken(s)
-        local t = string.lower(tostring(s or ""))
-        return string.gsub(t, "[%[%]()%s]+", "")
-    end
-
-    local function ClassifyTouchGui(pos)
-        local pGui = fnFindFirstChildOfClass(LocalPlayer, "PlayerGui")
-        if not pGui then return "WORLD", nil end
-        local ok, objs = pcall(pGui.GetGuiObjectsAtPosition, pGui, pos.X, pos.Y)
-        if not ok or type(objs) ~= "table" then return "WORLD", nil end
-
-        local sawSkillKey = nil
-        for i = 1, #objs do
-            local obj = objs[i]
-            if obj and obj.Visible then
-                if UI.ScreenGui and obj:IsDescendantOf(UI.ScreenGui) then
-                    return "HUB", nil
-                end
-                local cur = obj
-                for _ = 1, 5 do
-                    if not cur or cur == pGui then break end
-                    local low = string.lower(cur.Name or "")
-                    local txt = (cur:IsA("TextLabel") or cur:IsA("TextButton")) and string.lower(cur.Text or "") or ""
-                    local tok = NormToken(cur.Name)
-                    local ttx = NormToken(txt)
-
-                    if string.find(low, "soru", 1, true) or string.find(low, "flash", 1, true)
-                        or string.find(txt, "soru", 1, true) or string.find(txt, "flash", 1, true)
-                    then
-                        return "SORU", nil
-                    elseif string.find(low, "jump", 1, true) or string.find(txt, "jump", 1, true) then
-                        return "JUMP", nil
-                    elseif string.find(low, "dash", 1, true) or ttx == "dash" then
-                        return "DASH", nil
-                    elseif string.find(low, "shiftlock", 1, true)
-                        or string.find(low, "mouselock", 1, true)
-                        or string.find(low, "lockbutton", 1, true)
-                        or string.find(low, "lockview", 1, true)
-                        or string.find(low, "thumbstick", 1, true)
-                        or string.find(low, "backpack", 1, true)
-                        or string.find(low, "hotbar", 1, true)
-                        or string.find(low, "chat", 1, true)
-                        or string.find(low, "topbar", 1, true)
-                    then
-                        return "UI_IGNORE", nil
-                    end
-
-                    if not sawSkillKey then
-                        for _, kStr in ipairs({ tok, ttx }) do
-                            if kStr == "z" or kStr == "skillz" or kStr == "movez" or string.sub(kStr, 1, 2) == "z-" then sawSkillKey = "Z"
-                            elseif kStr == "x" or kStr == "skillx" or kStr == "movex" or string.sub(kStr, 1, 2) == "x-" then sawSkillKey = "X"
-                            elseif kStr == "c" or kStr == "skillc" or kStr == "movec" or string.sub(kStr, 1, 2) == "c-" then sawSkillKey = "C"
-                            elseif kStr == "v" or kStr == "skillv" or kStr == "movev" or string.sub(kStr, 1, 2) == "v-" then sawSkillKey = "V"
-                            elseif kStr == "f" or kStr == "skillf" or kStr == "movef" or string.sub(kStr, 1, 2) == "f-" then sawSkillKey = "F" end
-                        end
-                    end
-
-                    cur = cur.Parent
-                end
-            end
-        end
-
-        if sawSkillKey then
-            return "SKILL", sawSkillKey
-        end
-        return "UI_OTHER", nil
-    end
-
-    Session.Bind(UserInputService.InputBegan, function(input, gp)
-        if input.UserInputType ~= Enum.UserInputType.Touch then return end
-        local now = os.clock()
-
-        if gp then
-            local kind, sKey = ClassifyTouchGui(input.Position)
-            if kind == "SORU" then
-                SilentAim.MarkSoruPressed(0.65)
-            elseif kind == "JUMP" then
-                SA_State.JumpBypassUntil    = now + 0.30
-                HookState.GunRayWindowUntil = 0
-            elseif kind == "DASH" then
-                SilentAim.MarkNormalDash(0.40)
-                HookState.CombatAimWindowUntil = 0
-                HookState.GunRayWindowUntil    = 0
-            elseif kind == "SKILL" and sKey then
-                if sKey == "F" then
-                    SA_State.LastFPressTick = now
-                    if SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
-                        SA_State.IsHoldingMobileSkill = true
-                        SA_State.IsChargingHold       = true
-                        SilentAim.MarkFMovePressed(false)
-                        SilentAim.ArmSkillInput("F", 1.05)
-                    else
-                        SilentAim.MarkFMovePressed(true)
-                        SilentAim.RestoreAutoRotate()
-                    end
-                else
-                    SA_State.IsHoldingMobileSkill = true
-                    SA_State.IsChargingHold       = true
-                    SA_State.LastNonFActionTick   = now
-                    SilentAim.ArmSkillInput(sKey, 1.05)
-                end
-            end
-            return
-        end
-
-        -- Screen tap (works identically whether Blox Fruits Lock Screen green dot is ON or OFF!)
-        if HookState.ToolKind == "Fruit" then
-            SA_State.LastManualFruitM1Tick = now
-        end
-        OpenCombatWindowInstant(0.65, HookState.ToolKind == "Gun")
-    end)
-
-    -- Always clear mobile skill hold on finger lift (prevents stuck holds from breaking Lock Screen!)
-    Session.Bind(UserInputService.InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.Touch then
-            if SA_State.IsHoldingMobileSkill or SA_State.IsChargingHold then
-                local now = os.clock()
-                SA_State.IsHoldingMobileSkill = false
-                SA_State.IsChargingHold       = false
-                HookState.ToolHolding         = false
-                SA_State.LastSkillRelTick     = now
-                if BF.IsAnyAimRoutingEnabled() and not SilentAim.IsSoruActive() and not SilentAim.IsFlightActive() and not SilentAim.IsNormalDashing() then
-                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.55)
-                end
-            end
-        end
-    end)
-
-    -- 5. EXTRA PARENT-NAME MOBILE SKILL BUTTON SCANNER
-    local function DetectParentNamedSkill(btn)
-        if not btn or not btn:IsA("GuiButton") then return nil end
-        if UI.ScreenGui and btn:IsDescendantOf(UI.ScreenGui) then return nil end
-        if SA_State.HookedSkillButtons[btn] then return nil end
-
-        local par, inSkillUI = btn.Parent, false
-        while par and par ~= game do
-            local pn = string.lower(par.Name or "")
-            if string.find(pn, "skill", 1, true) or string.find(pn, "move", 1, true)
-                or string.find(pn, "contextaction", 1, true) or string.find(pn, "mobile", 1, true)
-            then
-                inSkillUI = true
-                break
-            end
-            par = par.Parent
-        end
-        if not inSkillUI then return nil end
-
-        local checkList = { NormToken(btn.Name) }
-        if btn.Parent and btn.Parent ~= game then table.insert(checkList, NormToken(btn.Parent.Name)) end
-        if btn.Parent and btn.Parent.Parent and btn.Parent.Parent ~= game then table.insert(checkList, NormToken(btn.Parent.Parent.Name)) end
-        for _, t in ipairs(checkList) do
-            if t == "z" or t == "skillz" or t == "movez" then return "Z"
-            elseif t == "x" or t == "skillx" or t == "movex" then return "X"
-            elseif t == "c" or t == "skillc" or t == "movec" then return "C"
-            elseif t == "v" or t == "skillv" or t == "movev" then return "V"
-            elseif t == "f" or t == "skillf" or t == "movef" then return "F" end
-        end
-        return nil
-    end
-
-    local function HookExtraSkillBtn(btn)
-        local role = DetectParentNamedSkill(btn)
-        if not role then return end
-        SA_State.HookedSkillButtons[btn] = true
-        Session.Bind(btn.InputBegan, function(inp)
-            if inp.UserInputType ~= Enum.UserInputType.Touch and inp.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-            local now = os.clock()
-            if role == "F" then
-                SA_State.LastFPressTick = now
-                if SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
-                    SA_State.IsHoldingMobileSkill = true
-                    SA_State.IsChargingHold       = true
-                    SilentAim.MarkFMovePressed(false)
-                    SilentAim.ArmSkillInput("F", 1.05)
-                else
-                    SilentAim.MarkFMovePressed(true)
-                    SilentAim.RestoreAutoRotate()
-                end
-            else
-                SA_State.IsHoldingMobileSkill = true
-                SA_State.IsChargingHold       = true
-                SA_State.LastNonFActionTick   = now
-                SilentAim.ArmSkillInput(role, 1.05)
-            end
-        end)
-    end
-
-    task.spawn(function()
-        local pGui = LocalPlayer:WaitForChild("PlayerGui", 10)
-        if not pGui or not Session.IsAlive() then return end
-        for _, gName in ipairs({ "Main", "Main (minimal)", "TouchGui", "ContextActionGui", "MobileContextButtons" }) do
-            local g = pGui:FindFirstChild(gName)
-            if g then
-                for _, d in ipairs(g:GetDescendants()) do
-                    if d:IsA("GuiButton") then HookExtraSkillBtn(d) end
-                end
-                Session.Bind(g.DescendantAdded, function(d)
-                    if d:IsA("GuiButton") then task.defer(HookExtraSkillBtn, d) end
-                end)
-            end
-        end
-    end)
-end
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, SMOOTH RED LINE, INPUTS & FULL SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
