@@ -13436,3 +13436,256 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 14 END: HEAVY-DUTY MASTER OVERDRIVE ENGINE] <<<<<<<<<<<<<<<<<<<<
+-- ============================================================================
+-- [SECTION 15: UNIVERSAL UPDATE 31 WALK ON WATER (TERRAIN + PARTS + ROLLING WAVES)]
+-- Replace old SECTION 15 (or paste right below SECTION 14 END)
+-- ============================================================================
+do
+    local terrainRayParams = RaycastParams.new()
+    terrainRayParams.FilterType  = Enum.RaycastFilterType.Include
+    terrainRayParams.IgnoreWater = false
+    pcall(function()
+        terrainRayParams.FilterDescendantsInstances = { Workspace.Terrain }
+    end)
+
+    local worldRayParams = RaycastParams.new()
+    worldRayParams.FilterType  = Enum.RaycastFilterType.Exclude
+    worldRayParams.IgnoreWater = false
+
+    local detectedSeaY      = 0
+    local waveRideY         = nil
+    local waveRideUntil     = 0
+    local origWaterSize     = nil
+    local lastProbeTick     = 0
+    local cachedOverWater   = false
+    local cachedTargetY     = 0
+
+    local function GetWaterBasePlane()
+        local map = Workspace:FindFirstChild("Map")
+        local wp  = map and map:FindFirstChild("WaterBase-Plane")
+        if wp and wp:IsA("BasePart") then
+            if not origWaterSize then
+                origWaterSize = wp.Size
+            end
+            return wp
+        end
+        return nil
+    end
+
+    local function IsWaterLikePart(part)
+        if not part or not part:IsA("BasePart") then return false end
+        if part.Material == Enum.Material.Water then return true end
+        local low = string.lower(part.Name or "")
+        if string.find(low, "water", 1, true)
+            or string.find(low, "ocean", 1, true)
+            or string.find(low, "sea", 1, true)
+            or string.find(low, "wave", 1, true)
+        then
+            if part.Size.X >= 25 or part.Size.Z >= 25 then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function ProbeAllWaterLayers(pos, myChar)
+        local now = os.clock()
+        if (now - lastProbeTick) < 0.05 then
+            return cachedOverWater, cachedTargetY
+        end
+        lastProbeTick = now
+
+        local foundWater = false
+        local waterY     = detectedSeaY
+
+        -- Layer 1: Roblox Terrain Water voxels (classic seas + terrain waves)
+        local startY = math.max(pos.Y + 24, detectedSeaY + 20)
+        local downD  = -math.clamp((startY - detectedSeaY) + 110, 120, 680)
+        local tHit   = Workspace:Raycast(Vector3.new(pos.X, startY, pos.Z), Vector3.new(0, downD, 0), terrainRayParams)
+        if tHit and tHit.Material == Enum.Material.Water then
+            foundWater   = true
+            waterY       = tHit.Position.Y
+            detectedSeaY = waterY
+        end
+
+        -- Layer 2: World raycast for MeshPart / BasePart seas (Update 31 rolling waves / End of the Sea)
+        -- Also checks whether dry solid island ground sits ABOVE water right under your feet
+        local dryGroundAboveWater = false
+        local ignore = { WorldVisualsFolder }
+        if myChar then table.insert(ignore, myChar) end
+        worldRayParams.FilterDescendantsInstances = ignore
+
+        local wHit = Workspace:Raycast(Vector3.new(pos.X, pos.Y + 4, pos.Z), Vector3.new(0, -140, 0), worldRayParams)
+        if wHit then
+            if wHit.Material == Enum.Material.Water or IsWaterLikePart(wHit.Instance) then
+                foundWater = true
+                if wHit.Position.Y > waterY or not tHit then
+                    waterY = wHit.Position.Y
+                end
+                if math.abs(waterY) < 40 then
+                    detectedSeaY = waterY
+                end
+            elseif wHit.Instance and wHit.Instance.CanCollide and wHit.Position.Y > (waterY + 1.5) then
+                dryGroundAboveWater = true
+            end
+        end
+
+        -- Layer 3: Fallback to WaterBase-Plane if player is near sea level and NOT on dry island ground
+        if not foundWater and not dryGroundAboveWater then
+            local wp = GetWaterBasePlane()
+            if wp then
+                local wpTop = wp.Position.Y + (wp.Size.Y * 0.5)
+                local rel   = wp.CFrame:PointToObjectSpace(pos)
+                if math.abs(rel.X) <= (wp.Size.X * 0.5 + 40)
+                    and math.abs(rel.Z) <= (wp.Size.Z * 0.5 + 40)
+                    and pos.Y <= (wpTop + 45)
+                    and pos.Y >= (wpTop - 22)
+                then
+                    foundWater = true
+                    waterY     = math.max(wpTop, detectedSeaY)
+                end
+            end
+        end
+
+        -- Apply dynamic rolling-wave crest lift if active
+        if waveRideY and now < waveRideUntil then
+            if waveRideY > waterY then
+                waterY     = waveRideY
+                foundWater = true
+            end
+        else
+            waveRideY = nil
+        end
+
+        cachedOverWater = foundWater and (not dryGroundAboveWater)
+        cachedTargetY   = waterY
+        return cachedOverWater, cachedTargetY
+    end
+
+    function Core.GetWaterSurfaceY()
+        local hrp = Core.GetRootPart(LocalPlayer)
+        if hrp then
+            local _, sy = ProbeAllWaterLayers(hrp.Position, Core.GetCharacter(LocalPlayer))
+            State.CachedWaterSurfaceY = sy
+            return sy
+        end
+        return detectedSeaY or 0
+    end
+
+    local function DestroyWaterPlatform()
+        if State.WaterWalkPlatform then
+            pcall(function() State.WaterWalkPlatform:Destroy() end)
+            State.WaterWalkPlatform = nil
+        end
+    end
+
+    DestroyWaterPlatform()
+
+    function Core.UpdateWalkOnWater(enable)
+        local myChar = Core.GetCharacter(LocalPlayer)
+        local hum    = Core.GetHumanoid(LocalPlayer)
+        local hrp    = Core.GetRootPart(LocalPlayer)
+
+        if not enable then
+            waveRideY     = nil
+            waveRideUntil = 0
+            DestroyWaterPlatform()
+            if hum then
+                pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, true) end)
+            end
+            pcall(function()
+                local wp = GetWaterBasePlane()
+                if wp and origWaterSize then
+                    wp.Size = origWaterSize
+                end
+            end)
+            return
+        end
+
+        if not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active or not hrp or not hum or hum.Health <= 0.5 then
+            if State.WaterWalkPlatform then
+                State.WaterWalkPlatform.CanCollide = false
+            end
+            return
+        end
+
+        -- Detect if a tall Update 31 rolling wave touched us and dynamically lift the floor to crest height
+        local now        = os.clock()
+        local inWaterNow = false
+        local okSt, st   = pcall(hum.GetState, hum)
+        if okSt and st == Enum.HumanoidStateType.Swimming then
+            inWaterNow    = true
+            local crestY  = math.clamp(hrp.Position.Y - 1.2, detectedSeaY, detectedSeaY + 32)
+            waveRideY     = math.max(waveRideY or detectedSeaY, crestY)
+            waveRideUntil = now + 1.25
+        end
+
+        local overWater, seaY = ProbeAllWaterLayers(hrp.Position, myChar)
+        if inWaterNow then
+            overWater = true
+            seaY      = math.max(seaY, waveRideY or seaY)
+        end
+
+        pcall(function()
+            hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
+            if inWaterNow then
+                hum:ChangeState(Enum.HumanoidStateType.Running)
+            end
+        end)
+
+        -- Keep native WaterBase-Plane solid & aligned without touching its X/Z bounds
+        pcall(function()
+            local wp = GetWaterBasePlane()
+            if wp then
+                local neededH = math.clamp(((seaY + 0.35) - wp.Position.Y) * 2, 80, 145)
+                if math.abs(wp.Size.Y - neededH) > 0.5 then
+                    wp.Size = Vector3.new(wp.Size.X, neededH, wp.Size.Z)
+                end
+                wp.CanCollide = not Config.TPToTarget
+            end
+        end)
+
+        if not WorldVisualsFolder.Parent then
+            WorldVisualsFolder.Parent = Workspace
+        end
+
+        local plat = State.WaterWalkPlatform
+        if not plat or not plat.Parent then
+            plat              = Instance.new("Part")
+            plat.Name         = "BFWaterPlatform"
+            plat.Size         = Vector3.new(90, 4, 90)
+            plat.Transparency = 1
+            plat.Anchored     = true
+            plat.CanCollide   = true
+            plat.CanQuery     = false
+            plat.CanTouch     = false
+            plat.Material     = Enum.Material.SmoothPlastic
+            plat.Parent       = WorldVisualsFolder
+            State.WaterWalkPlatform = plat
+        end
+
+        -- Top face of 4-stud platform sits at (seaY + 0.45) to keep feet dry over swells
+        local activeCollide = overWater and (not Config.TPToTarget)
+        plat.CanCollide     = activeCollide
+        plat.CFrame         = CFrame.new(hrp.Position.X, seaY - 1.55, hrp.Position.Z)
+
+        -- Pop cleanly back onto surface if dipped into a wave (safe for Underwater City / Submerged Island)
+        if activeCollide and hrp.Position.Y < (seaY + 2.55) and hrp.Position.Y > (seaY - 24) then
+            local vel = hrp.AssemblyLinearVelocity
+            if vel.Y < 0 then
+                hrp.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
+            end
+            hrp.CFrame = CFrame.new(hrp.Position.X, seaY + 3.30, hrp.Position.Z) * hrp.CFrame.Rotation
+        end
+    end
+
+    Core.TrackConn(RunService.Stepped:Connect(function()
+        if not State.Running then return end
+        if Config.WalkOnWater then
+            pcall(Core.UpdateWalkOnWater, true)
+        elseif State.WaterWalkPlatform then
+            DestroyWaterPlatform()
+        end
+    end))
+end
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 15 END: UNIVERSAL UPDATE 31 WALK ON WATER] <<<<<<<<<<<<<<<<<<<<
