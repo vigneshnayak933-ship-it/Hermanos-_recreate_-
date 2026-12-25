@@ -9350,8 +9350,7 @@ end
 -- Sections: [SECTION 12B - PART 1] ([12.8] -> [12.9])
 -- (Full-Duration Flight Tracker, Shift-Lock-Safe 3D Rotator & Confirmed-Fire Engine)
 -- ============================================================================
-
--- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FULL FLIGHT TRACKER, 3D AERIAL ROTATOR & CONFIRMED-FIRE ENGINE] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & CONFIRMED-FIRE ENGINE] >>>>>>>>>>>>>>>>>>>>
 do
     local Ctx                     = SilentAim._Ctx
     local fnIsKeyDown             = Ctx.fnIsKeyDown
@@ -9360,7 +9359,6 @@ do
     local fnFindFirstChildOfClass = Ctx.fnFindFirstChildOfClass
     local fnGetAttribute          = Ctx.fnGetAttribute
     local fnGetChildren           = Ctx.fnGetChildren
-    local fnRaycast               = Ctx.fnRaycast
     local Env                     = Ctx.Env
     local Session                 = Ctx.Session
     local BF                      = Ctx.BF
@@ -9372,12 +9370,9 @@ do
     local SA_State                = Ctx.SA_State
     local SA_Cache                = Ctx.SA_Cache
     local FastHook                = Ctx.FastHook
-    local SA_WallParams           = Ctx.SA_WallParams
 
     -- ========================================================================
     -- FULL-DURATION FLIGHT & MOUNT TRACKER (PC + MOBILE TAP-TO-FLY COMPATIBLE)
-    -- Keeps Silent Aim & body-movers off for the ENTIRE duration of non-damaging
-    -- F flights (Love Flamingo, Light, Flame, Portal, Phoenix, Sand, Ice, etc.).
     -- ========================================================================
     local function HasActiveFlightMoverOnHRP(hrp)
         if not hrp then return false end
@@ -9404,6 +9399,19 @@ do
         return false
     end
 
+    -- NEVER treat BodyVelocity / LinearVelocity (Air Jump / Dash) as an active skill mover
+    function SilentAim.HasActiveSkillBodyMover(hrp)
+        if not hrp or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return false end
+        local maxWindow = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.70
+        if (os.clock() - (SA_State.LastConfirmedFireTick or 0)) > maxWindow then return false end
+        for _, child in ipairs(fnGetChildren(hrp)) do
+            if fnIsA(child, "BodyGyro") or fnIsA(child, "AlignOrientation") then
+                return true
+            end
+        end
+        return false
+    end
+
     function SilentAim.IsFlightActive()
         local now    = os.clock()
         local myChar = Core.GetCharacter(LocalPlayer)
@@ -9416,7 +9424,6 @@ do
             return false
         end
 
-        -- Layer 1 instant check: Love Flamingo / Mount / Ride / Seat -> ALWAYS pure flight
         if Ballistics.HasPureFlightMountOnChar(myChar) then
             SA_State.FlightBlocked       = true
             SA_State.FMoveBlockedNow     = true
@@ -9428,7 +9435,6 @@ do
         local shouldAimF = SilentAim.ShouldAimFMoveNow(eqTool)
         local hasMover   = HasActiveFlightMoverOnHRP(myHrp)
 
-        -- Physically holding F on a non-damaging fruit
         if fnIsKeyDown(UserInputService, Enum.KeyCode.F) and not shouldAimF then
             SA_State.FlightBlocked       = true
             SA_State.FMoveBlockedNow     = true
@@ -9437,7 +9443,6 @@ do
             return true
         end
 
-        -- Active flight mover right after F press on a non-damaging fruit
         if not shouldAimF and hasMover and (SA_State.ActiveSkillKey == "F" or SA_State.ArmedSkillKey == "F") then
             if now >= (SA_State.NonFSkillActiveUntil or 0) then
                 SA_State.FlightBlocked       = true
@@ -9447,7 +9452,6 @@ do
             end
         end
 
-        -- Tracked mobile/PC flight session: stays active until flight movers disappear
         if SA_State.FlightBlocked then
             if shouldAimF then
                 SA_State.FlightBlocked   = false
@@ -9472,7 +9476,6 @@ do
             SA_State.FMoveBlockedNow = false
         end
 
-        -- Native Flying state or Blox Fruits Flying attribute
         if not shouldAimF then
             if fnGetAttribute(myChar, "Flying") == true or fnGetAttribute(myChar, "IsFlying") == true then
                 return true
@@ -9487,10 +9490,10 @@ do
     end
 
     -- ========================================================================
-    -- [12.8] 3D AERIAL & SHIFT-LOCK-SAFE BODY ROTATOR (ZERO 360° LOCK-VIEW SPIN)
-    -- - NEVER sets Humanoid.AutoRotate = false (mobile Lock View / PC Shift Lock stay 100% intact).
-    -- - Full 3D pitch on BodyGyro / AlignOrientation & dash velocity up to 560 studs/s (CDK X air hit).
-    -- - Never hijacks flight movers while IsFlightActive() is true.
+    -- [12.8] DRAG-FREE, AIR-JUMP-SAFE & SHIFT-LOCK-SAFE BODY ROTATOR
+    -- - NEVER overwrites BodyVelocity / LinearVelocity (zero character dragging, Air Jump 100% free).
+    -- - NEVER disables Humanoid.AutoRotate (Shift Lock / Lock View 100% intact).
+    -- - Keeps HumanoidRootPart strictly upright (yaw-only snap on fire frame).
     -- ========================================================================
     function SilentAim.RestoreAutoRotate()
         if SA_State.SkillAutoRotateLocked then
@@ -9500,16 +9503,6 @@ do
             end
             SA_State.SkillAutoRotateLocked = false
         end
-    end
-
-    local function BuildClamped3DLookCF(originPos, targetPos, maxPitchRad)
-        local diff = targetPos - originPos
-        if diff.Magnitude <= 0.05 then return nil end
-        local flatMag = math.sqrt(diff.X * diff.X + diff.Z * diff.Z)
-        if flatMag <= 0.05 then return nil end
-        local yaw   = math.atan2(-diff.X, -diff.Z)
-        local pitch = math.clamp(math.atan2(diff.Y, flatMag), -maxPitchRad, maxPitchRad)
-        return CFrame.new(originPos) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
     end
 
     function Rotator.AlignUpright(forceConfirmedSnap)
@@ -9536,7 +9529,6 @@ do
         local myHum  = Core.GetHumanoid(LocalPlayer)
         if not myChar or not myHrp or not myHum or myHum.Health <= 0 then return end
 
-        -- Never fight manual aiming or Shift Lock while holding/charging a skill
         local eqTool = fnFindFirstChildOfClass(myChar, "Tool")
         local hObj   = eqTool and fnFindFirstChild(eqTool, "Holding")
         local isHold = (SA_State.IsChargingHold == true) or (hObj ~= nil and fnIsA(hObj, "BoolValue") and hObj.Value == true)
@@ -9559,64 +9551,26 @@ do
         local is3DAir   = Ballistics.Is3DAerialMove(SA_State.EquippedToolName, activeKey, diff.Y)
         SA_State.CurrentMoveIs3D = is3DAir
 
-        local uDir     = diff.Unit
         local lookFlat = CFrame.lookAt(myPos, flatTarget)
         local look3D   = CFrame.lookAt(myPos, tPos)
         local moverCF  = is3DAir and look3D or lookFlat
 
-        local now          = os.clock()
-        local maxWin       = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.92
-        local inCastWindow = (now - (SA_State.LastConfirmedFireTick or 0)) <= maxWin
-        local inShortSnap  = forceConfirmedSnap or (now < (SA_State.BodyTurnEndTick or 0))
+        local now         = os.clock()
+        local inShortSnap = forceConfirmedSnap or (now < (SA_State.BodyTurnEndTick or 0))
 
-        -- Steer active skill BodyGyro / AlignOrientation / Dash BodyVelocity (CDK X air dash up to 560 studs/s)
-        for _, child in ipairs(fnGetChildren(myHrp)) do
-            if fnIsA(child, "BodyGyro") then
-                child.CFrame = moverCF
-            elseif fnIsA(child, "AlignOrientation") then
-                child.CFrame = moverCF
-            elseif inCastWindow
-                and not SilentAim.IsNormalDashing()
-                and not SilentAim.IsFlightActive()
-                and child.Name ~= "HermanosTPStabilizer"
-                and child.Name ~= "MasterAntiStunStabilizer"
-                and dist <= 340
-            then
-                if fnIsA(child, "BodyVelocity") then
-                    local spd = child.Velocity.Magnitude
-                    if spd >= 18 and spd <= 560 then
-                        SA_WallParams.FilterDescendantsInstances = Core.BuildRaycastIgnoreList(SA_Cache.TargetChar)
-                        local wallAhead = fnRaycast(Workspace, myPos, uDir * 5.2, SA_WallParams)
-                        if wallAhead and wallAhead.Instance and wallAhead.Instance.CanCollide and wallAhead.Instance.Transparency < 0.75 then
-                            child.Velocity = Vector3.zero
-                        else
-                            child.Velocity = uDir * spd
-                        end
-                    end
-                elseif fnIsA(child, "LinearVelocity") and child.Enabled then
-                    local spd = child.VectorVelocity.Magnitude
-                    if spd >= 18 and spd <= 560 then
-                        SA_WallParams.FilterDescendantsInstances = Core.BuildRaycastIgnoreList(SA_Cache.TargetChar)
-                        local wallAhead = fnRaycast(Workspace, myPos, uDir * 5.2, SA_WallParams)
-                        if wallAhead and wallAhead.Instance and wallAhead.Instance.CanCollide and wallAhead.Instance.Transparency < 0.75 then
-                            child.VectorVelocity = Vector3.zero
-                        else
-                            child.VectorVelocity = uDir * spd
-                        end
-                    end
+        -- Only orient rotational movers (BodyGyro / AlignOrientation); NEVER touch BodyVelocity/LinearVelocity!
+        if inShortSnap then
+            for _, child in ipairs(fnGetChildren(myHrp)) do
+                if fnIsA(child, "BodyGyro") then
+                    child.CFrame = moverCF
+                elseif fnIsA(child, "AlignOrientation") then
+                    child.CFrame = moverCF
                 end
             end
-        end
 
-        -- Brief fire-frame facing snap WITHOUT disabling AutoRotate (preserves Shift Lock on all devices)
-        if inShortSnap then
-            local targetBodyCF = lookFlat
-            if is3DAir and math.abs(diff.Y) >= 4.5 then
-                targetBodyCF = BuildClamped3DLookCF(myPos, tPos, math.rad(68)) or lookFlat
-            end
-
+            -- Upright yaw-only facing snap (preserves Air Jump physics & Shift Lock completely)
             local savedVel = myHrp.AssemblyLinearVelocity
-            myHrp.CFrame                  = targetBodyCF
+            myHrp.CFrame                  = lookFlat
             myHrp.AssemblyLinearVelocity  = savedVel
             myHrp.AssemblyAngularVelocity = Vector3.zero
         end
@@ -9676,7 +9630,14 @@ do
     Ctx.HookState      = HookState
     Ctx.MyRunToken     = MyRunToken
 
-    -- Intentional no-op: never strip raw keys off RS.Mouse while idle (keeps manual hold-aim 100% free)
+    -- Mobile world-tap M1 detector (UI buttons like Jump / Air Jump / Dash have processedByUI == true, so they are skipped!)
+    Session.Bind(UserInputService.TouchTapInWorld, function(_, processedByUI)
+        if processedByUI then return end
+        if BF.IsAnyAimRoutingEnabled() and HookState.HasCombatTool and FastHook.Ready then
+            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, os.clock() + 0.45)
+        end
+    end)
+
     function Hooks.ClearRSMouseRawKeys() end
 
     function SilentAim.SyncToolAimValues(targetPos, hitCF, aimPart)
@@ -9699,7 +9660,6 @@ do
         end
     end
 
-    -- ZERO-STALE CLEAR: Wipes EVERY cached position so dead enemies never leak into Venom M1 or skills
     function SilentAim.Clear()
         SA_Cache.Active        = false
         SA_Cache.IsCamLockMode = false
@@ -9769,7 +9729,6 @@ do
     function SilentAim.ArmSkillInput(skillKey, armDuration)
         local now = os.clock()
 
-        -- Evaluate F-move & non-F skill telemetry BEFORE aim-routing gate so auto-learning & flight tracking always work
         if skillKey == "F" then
             SA_State.LastFPressTick = now
             if not SilentAim.ShouldAimFMoveNow(HookState.EquippedTool) then
@@ -9835,9 +9794,9 @@ do
         local now     = os.clock()
         local isGun   = (kind == "Gun")
         local isM1    = (kind == "M1")
-        local maxWin  = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.60
-        local aimDur  = duration or (isM1 and 0.16 or (isGun and 0.22 or math.min(maxWin, 0.50)))
-        local snapDur = isM1 and 0.10 or (isGun and 0.12 or 0.18)
+        local maxWin  = Ballistics.ExtendedTrackTools[SA_State.EquippedToolName] or 0.55
+        local aimDur  = duration or (isM1 and 0.14 or (isGun and 0.20 or math.min(maxWin, 0.42)))
+        local snapDur = isM1 and 0.08 or (isGun and 0.10 or 0.14)
 
         if isGun or isM1 then
             SA_State.LastNonFActionTick = now
@@ -9851,7 +9810,7 @@ do
         SA_State.SkillCastTick         = now
         SA_State.LastConfirmedFireTick = now
         SA_State.ConfirmedFireKind     = kind or "Skill"
-        SA_State.SkillAimEndTick       = math.max(SA_State.SkillAimEndTick or 0, now + math.max(aimDur, 0.45))
+        SA_State.SkillAimEndTick       = math.max(SA_State.SkillAimEndTick or 0, now + math.max(aimDur, 0.40))
         SA_State.ConfirmedFireEndTick  = math.max(SA_State.ConfirmedFireEndTick or 0, now + aimDur)
         SA_State.BodyTurnEndTick       = math.max(SA_State.BodyTurnEndTick or 0, now + snapDur)
         HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.65)
@@ -9870,7 +9829,6 @@ do
 
         SilentAim.SyncToolAimValues(aimPos, liveCF, SA_Cache.AimPart)
 
-        -- Never snap body while holding/charging a skill (keeps manual hold & Lock View clean)
         if not SA_State.IsChargingHold and not HookState.ToolHolding then
             Rotator.AlignUpright(true)
         end
@@ -9887,10 +9845,10 @@ do
     end
 
     function SilentAim.TriggerBodyTurnWindow(duration)
-        Hooks.OnConfirmedAttackFire("Skill", duration or 0.20)
+        Hooks.OnConfirmedAttackFire("Skill", duration or 0.16)
     end
 
-    -- Bypass & Remote Redirect Core (All-Device Mobile/PC Unlocked + 5-Layer Flight-Safe)
+    -- Bypass & Remote Redirect Core (Air-Jump-Safe, Dash-Safe & Flight-Safe)
     do
         local getCallingScriptFn = (type(getcallingscript) == "function") and getcallingscript or nil
 
@@ -9927,33 +9885,55 @@ do
                 or string.find(low, "flash", 1, true) ~= nil
                 or string.find(low, "dodge", 1, true) ~= nil
                 or string.find(low, "dash", 1, true) ~= nil
+                or string.find(low, "jump", 1, true) ~= nil
+                or string.find(low, "geppo", 1, true) ~= nil
+                or string.find(low, "water", 1, true) ~= nil
             then
                 return true
             end
             local par = cs.Parent
             if par and par.Name ~= "" then
                 local pLow = string.lower(par.Name)
-                if string.find(pLow, "soru", 1, true) ~= nil or string.find(pLow, "flash", 1, true) ~= nil then
+                if string.find(pLow, "soru", 1, true) ~= nil
+                    or string.find(pLow, "flash", 1, true) ~= nil
+                    or string.find(pLow, "jump", 1, true) ~= nil
+                    or string.find(pLow, "geppo", 1, true) ~= nil
+                then
                     return true
                 end
             end
             return false
         end
 
-        local CAMERA_EXCLUDED_CALLERS = {
+        local EXCLUDED_RAY_CALLERS = {
             CameraModule = true, BaseCamera = true, ClassicCamera = true, Poppercam = true,
             Invisicam = true, ZoomController = true, CameraInput = true, ControlModule = true,
             PlayerModule = true, TouchThumbstick = true, DynamicThumbstick = true,
             TouchJump = true, ClickToMoveController = true, TransparencyController = true,
-            Soru = true, Flashstep = true, FlashStep = true, Dodge = true, Dash = true
+            Soru = true, Flashstep = true, FlashStep = true, Dodge = true, Dash = true,
+            SkyJump = true, AirJump = true, DoubleJump = true, Geppo = true, Water = true,
+            Character = true, Movement = true
         }
 
-        function Hooks.IsSafeCombatRayCaller()
+        function Hooks.IsSafeCombatRayCaller(isWorkspaceRay)
             if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then
                 return false
             end
             if HookState.HasCombatTool ~= true then
                 return false
+            end
+
+            -- Workspace:Raycast (Channel 5) ONLY fires during an active attack/skill window!
+            -- Never runs while walking, dashing, or Air Jumping!
+            if isWorkspaceRay then
+                local now = os.clock()
+                local inWindow = (now < (tonumber(HookState.GunRayWindowUntil) or 0))
+                    or (SA_State.IsChargingHold == true)
+                    or (HookState.ToolHolding == true)
+                    or SilentAim.IsAttackingNow()
+                if not inWindow then
+                    return false
+                end
             end
 
             local cs = nil
@@ -9967,11 +9947,16 @@ do
             end
 
             local nm = cs.Name
-            if CAMERA_EXCLUDED_CALLERS[nm] then return false end
+            if EXCLUDED_RAY_CALLERS[nm] then return false end
             local lowNm = string.lower(nm)
             if string.find(lowNm, "soru", 1, true) ~= nil
                 or string.find(lowNm, "flash", 1, true) ~= nil
                 or string.find(lowNm, "camera", 1, true) ~= nil
+                or string.find(lowNm, "jump", 1, true) ~= nil
+                or string.find(lowNm, "geppo", 1, true) ~= nil
+                or string.find(lowNm, "dash", 1, true) ~= nil
+                or string.find(lowNm, "dodge", 1, true) ~= nil
+                or string.find(lowNm, "water", 1, true) ~= nil
             then
                 return false
             end
@@ -9979,7 +9964,7 @@ do
             local par = cs.Parent
             while par do
                 local pNm = par.Name
-                if CAMERA_EXCLUDED_CALLERS[pNm] or pNm == "PlayerModule" or pNm == "CameraModule" or pNm == "ControlModule" then
+                if EXCLUDED_RAY_CALLERS[pNm] or pNm == "PlayerModule" or pNm == "CameraModule" or pNm == "ControlModule" then
                     return false
                 end
                 if rawequal(par, game) then break end
@@ -10094,7 +10079,8 @@ do
         local IGNORED_REMOTES = { CommF_ = true, EatRemote = true, DropRemote = true, Store = true, Eat = true }
         local IGNORED_COMME_CMDS = {
             ken = true, buso = true, dodge = true, doublejump = true, activateability = true,
-            race = true, airjump = true, dash = true, soru = true, flashstep = true
+            race = true, airjump = true, skyjump = true, geppo = true, dash = true,
+            soru = true, flashstep = true
         }
 
         function Hooks.IsAllowedCombatRemote(selfInst)
@@ -10129,7 +10115,6 @@ do
             local eqTool = HookState.EquippedTool
             local now    = os.clock()
 
-            -- Track F / Z / X / C / V skill signals even when Silent Aim is OFF so flight & damage auto-learner stay exact
             if n >= 1 and type(args[1]) == "string" then
                 local cmdLow = string.lower(args[1])
                 if cmdLow == "f" then
@@ -10175,7 +10160,7 @@ do
                     elseif typeof(a) == "CFrame" then args[i] = CFrame.lookAt(aimPos, aimPos + aimUnit); changed = true end
                 end
                 if changed and isSkillCmd and not SA_State.IsChargingHold and not HookState.ToolHolding then
-                    task.defer(Hooks.OnConfirmedAttackFire, "Skill", 0.36, aimPos)
+                    task.defer(Hooks.OnConfirmedAttackFire, "Skill", 0.32, aimPos)
                 end
                 return changed
             end
@@ -10270,7 +10255,9 @@ do
     HookState.ClearRSMouseFn    = Hooks.ClearRSMouseRawKeys
     HookState.FromMouseFn       = function(ctx)
         local pos = Hooks.GetAimPosForHook(false)
-        if pos and not SA_State.IsChargingHold and not HookState.ToolHolding then
+        if pos and not SA_State.IsChargingHold and not HookState.ToolHolding
+            and (os.clock() - (SA_State.ArmedSkillTick or 0)) <= 0.65
+        then
             task.defer(Hooks.OnConfirmedAttackFire, "Skill", nil, pos)
         end
         if type(ctx) == "table" and not ctx.mouse and type(ctx.aim) == "function" then
@@ -10279,7 +10266,7 @@ do
         return pos
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FULL FLIGHT TRACKER, 3D AERIAL ROTATOR & CONFIRMED-FIRE ENGINE] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & CONFIRMED-FIRE ENGINE] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
 -- [PART 6 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
 -- Sections: [SECTION 12B - PART 2] ([12.10])
