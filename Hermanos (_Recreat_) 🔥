@@ -13437,10 +13437,15 @@ do
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 14 END: HEAVY-DUTY MASTER OVERDRIVE ENGINE] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
--- [SECTION 15: UNIVERSAL UPDATE 31 WALK ON WATER (TERRAIN + PARTS + ROLLING WAVES)]
--- Replace old SECTION 15 (or paste right below SECTION 14 END)
+-- [SECTION 15: ZERO-DROP UNIVERSAL WALK ON WATER (ALL SEAS + UPDATE 31 WAVES)]
+-- Replaces old SECTION 15 at the very bottom of your GitHub file.
 -- ============================================================================
 do
+    local BASE_SEA_LEVEL     = 0.0   -- Exact Blox Fruits sea surface across Sea 1, 2 & 3
+    local DRY_FOOT_CLEARANCE = 1.35  -- Keeps feet & HRP dry above Y = 0 (zero water damage)
+    local PLAT_THICKNESS     = 8.0   -- Thick 160x8x160 floor so dashes/falls never tunnel through
+    local PLAT_HALF_THICK    = PLAT_THICKNESS * 0.5
+
     local terrainRayParams = RaycastParams.new()
     terrainRayParams.FilterType  = Enum.RaycastFilterType.Include
     terrainRayParams.IgnoreWater = false
@@ -13448,17 +13453,16 @@ do
         terrainRayParams.FilterDescendantsInstances = { Workspace.Terrain }
     end)
 
-    local worldRayParams = RaycastParams.new()
-    worldRayParams.FilterType  = Enum.RaycastFilterType.Exclude
-    worldRayParams.IgnoreWater = false
-
-    local detectedSeaY      = 0
-    local waveRideY         = nil
-    local waveRideUntil     = 0
-    local origWaterSize     = nil
-    local lastProbeTick     = 0
-    local cachedOverWater   = false
-    local cachedTargetY     = 0
+    local origWaterSize    = nil
+    local watchedWP        = nil
+    local wpSizeConn       = nil
+    local isResizingWP     = false
+    local hookedWaterHum   = nil
+    local humStateConn     = nil
+    local waveBoostY       = 0
+    local lastWaveTouch    = 0
+    local lastStepClock    = os.clock()
+    local currentSurfaceY  = BASE_SEA_LEVEL + DRY_FOOT_CLEARANCE
 
     local function GetWaterBasePlane()
         local map = Workspace:FindFirstChild("Map")
@@ -13472,104 +13476,90 @@ do
         return nil
     end
 
-    local function IsWaterLikePart(part)
-        if not part or not part:IsA("BasePart") then return false end
-        if part.Material == Enum.Material.Water then return true end
-        local low = string.lower(part.Name or "")
-        if string.find(low, "water", 1, true)
-            or string.find(low, "ocean", 1, true)
-            or string.find(low, "sea", 1, true)
-            or string.find(low, "wave", 1, true)
-        then
-            if part.Size.X >= 25 or part.Size.Z >= 25 then
-                return true
-            end
-        end
-        return false
+    local function ComputeStandOffset(hum, hrp)
+        local hip = (hum and hum.HipHeight > 0.1) and hum.HipHeight or 2.0
+        local hh  = (hrp and hrp.Size.Y > 0.2) and (hrp.Size.Y * 0.5) or 1.0
+        return hip + hh
     end
 
-    local function ProbeAllWaterLayers(pos, myChar)
-        local now = os.clock()
-        if (now - lastProbeTick) < 0.05 then
-            return cachedOverWater, cachedTargetY
+    local function EnforceWaterBasePlane(wp, targetTopY, allowCollide)
+        if not wp or not wp.Parent then return end
+        -- Never shrink WaterBase-Plane underwater; compute exact height to put its top at targetTopY
+        local neededY = math.clamp((targetTopY - wp.Position.Y) * 2, 112, 160)
+        if math.abs(wp.Size.Y - neededY) > 0.25 then
+            isResizingWP = true
+            pcall(function()
+                wp.Size = Vector3.new(math.max(wp.Size.X, 1000), neededY, math.max(wp.Size.Z, 1000))
+            end)
+            isResizingWP = false
         end
-        lastProbeTick = now
+        pcall(function()
+            wp.Anchored   = true
+            wp.CanCollide = allowCollide
+        end)
+    end
 
-        local foundWater = false
-        local waterY     = detectedSeaY
-
-        -- Layer 1: Roblox Terrain Water voxels (classic seas + terrain waves)
-        local startY = math.max(pos.Y + 24, detectedSeaY + 20)
-        local downD  = -math.clamp((startY - detectedSeaY) + 110, 120, 680)
-        local tHit   = Workspace:Raycast(Vector3.new(pos.X, startY, pos.Z), Vector3.new(0, downD, 0), terrainRayParams)
-        if tHit and tHit.Material == Enum.Material.Water then
-            foundWater   = true
-            waterY       = tHit.Position.Y
-            detectedSeaY = waterY
+    local function WatchWaterBasePlane(wp)
+        if not wp or watchedWP == wp then return end
+        if wpSizeConn then
+            pcall(function() wpSizeConn:Disconnect() end)
+            wpSizeConn = nil
         end
+        watchedWP  = wp
+        wpSizeConn = Core.TrackConn(wp:GetPropertyChangedSignal("Size"):Connect(function()
+            if not State.Running or isResizingWP or not Config.WalkOnWater then return end
+            EnforceWaterBasePlane(wp, currentSurfaceY - 0.10, not Config.TPToTarget)
+        end))
+    end
 
-        -- Layer 2: World raycast for MeshPart / BasePart seas (Update 31 rolling waves / End of the Sea)
-        -- Also checks whether dry solid island ground sits ABOVE water right under your feet
-        local dryGroundAboveWater = false
-        local ignore = { WorldVisualsFolder }
-        if myChar then table.insert(ignore, myChar) end
-        worldRayParams.FilterDescendantsInstances = ignore
-
-        local wHit = Workspace:Raycast(Vector3.new(pos.X, pos.Y + 4, pos.Z), Vector3.new(0, -140, 0), worldRayParams)
-        if wHit then
-            if wHit.Material == Enum.Material.Water or IsWaterLikePart(wHit.Instance) then
-                foundWater = true
-                if wHit.Position.Y > waterY or not tHit then
-                    waterY = wHit.Position.Y
-                end
-                if math.abs(waterY) < 40 then
-                    detectedSeaY = waterY
-                end
-            elseif wHit.Instance and wHit.Instance.CanCollide and wHit.Position.Y > (waterY + 1.5) then
-                dryGroundAboveWater = true
+    local function WatchWaterHumanoid(hum)
+        if not hum or hookedWaterHum == hum then return end
+        if humStateConn then
+            pcall(function() humStateConn:Disconnect() end)
+            humStateConn = nil
+        end
+        hookedWaterHum = hum
+        humStateConn   = Core.TrackConn(hum.StateChanged:Connect(function(_, newState)
+            if not State.Running or not Config.WalkOnWater then return end
+            if newState == Enum.HumanoidStateType.Swimming then
+                -- Instant wave-crest protection: kick out of Swimming & gently raise wave floor
+                lastWaveTouch = os.clock()
+                waveBoostY    = math.clamp(waveBoostY + 1.25, 0.5, 16.0)
+                pcall(function()
+                    hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
+                    hum:ChangeState(Enum.HumanoidStateType.Running)
+                end)
             end
+        end))
+    end
+
+    -- Reads ONLY valid water voxels >= 0 (NEVER lets underwater floors like Y = -16 lower the sea level!)
+    local function SampleWaveSurfaceY(pos, dt)
+        local now      = os.clock()
+        local terrainY = BASE_SEA_LEVEL
+
+        local hit = Workspace:Raycast(
+            Vector3.new(pos.X, math.max(pos.Y + 18, 22), pos.Z),
+            Vector3.new(0, -60, 0),
+            terrainRayParams
+        )
+        if hit and hit.Material == Enum.Material.Water and hit.Position.Y >= -1.0 and hit.Position.Y <= 25.0 then
+            terrainY = math.max(BASE_SEA_LEVEL, hit.Position.Y)
         end
 
-        -- Layer 3: Fallback to WaterBase-Plane if player is near sea level and NOT on dry island ground
-        if not foundWater and not dryGroundAboveWater then
-            local wp = GetWaterBasePlane()
-            if wp then
-                local wpTop = wp.Position.Y + (wp.Size.Y * 0.5)
-                local rel   = wp.CFrame:PointToObjectSpace(pos)
-                if math.abs(rel.X) <= (wp.Size.X * 0.5 + 40)
-                    and math.abs(rel.Z) <= (wp.Size.Z * 0.5 + 40)
-                    and pos.Y <= (wpTop + 45)
-                    and pos.Y >= (wpTop - 22)
-                then
-                    foundWater = true
-                    waterY     = math.max(wpTop, detectedSeaY)
-                end
-            end
+        -- Gently decay rolling-wave boost ONLY after 2.0s with zero Swimming touches (zero sudden drops!)
+        if waveBoostY > 0 and (now - lastWaveTouch) > 2.0 then
+            waveBoostY = math.max(0, waveBoostY - (1.25 * dt))
         end
 
-        -- Apply dynamic rolling-wave crest lift if active
-        if waveRideY and now < waveRideUntil then
-            if waveRideY > waterY then
-                waterY     = waveRideY
-                foundWater = true
-            end
-        else
-            waveRideY = nil
-        end
-
-        cachedOverWater = foundWater and (not dryGroundAboveWater)
-        cachedTargetY   = waterY
-        return cachedOverWater, cachedTargetY
+        local surfaceTop = math.max(BASE_SEA_LEVEL, terrainY) + DRY_FOOT_CLEARANCE + waveBoostY
+        currentSurfaceY  = surfaceTop
+        return surfaceTop
     end
 
     function Core.GetWaterSurfaceY()
-        local hrp = Core.GetRootPart(LocalPlayer)
-        if hrp then
-            local _, sy = ProbeAllWaterLayers(hrp.Position, Core.GetCharacter(LocalPlayer))
-            State.CachedWaterSurfaceY = sy
-            return sy
-        end
-        return detectedSeaY or 0
+        State.CachedWaterSurfaceY = currentSurfaceY
+        return currentSurfaceY
     end
 
     local function DestroyWaterPlatform()
@@ -13579,26 +13569,52 @@ do
         end
     end
 
+    -- Clear any previous platform on load
     DestroyWaterPlatform()
 
+    local function EnsureWaterPlatform()
+        if not WorldVisualsFolder.Parent then
+            WorldVisualsFolder.Parent = Workspace
+        end
+        local plat = State.WaterWalkPlatform
+        if not plat or not plat.Parent then
+            plat              = Instance.new("Part")
+            plat.Name         = "BFWaterPlatform"
+            plat.Size         = Vector3.new(160, PLAT_THICKNESS, 160)
+            plat.Transparency = 1
+            plat.Anchored     = true
+            plat.CanCollide   = true
+            plat.CanQuery     = false
+            plat.CanTouch     = false
+            plat.Material     = Enum.Material.SmoothPlastic
+            plat.Parent       = WorldVisualsFolder
+            State.WaterWalkPlatform = plat
+        end
+        return plat
+    end
+
     function Core.UpdateWalkOnWater(enable)
-        local myChar = Core.GetCharacter(LocalPlayer)
-        local hum    = Core.GetHumanoid(LocalPlayer)
-        local hrp    = Core.GetRootPart(LocalPlayer)
+        local now = os.clock()
+        local dt  = math.clamp(now - lastStepClock, 0.004, 0.05)
+        lastStepClock = now
+
+        local hum = Core.GetHumanoid(LocalPlayer)
+        local hrp = Core.GetRootPart(LocalPlayer)
 
         if not enable then
-            waveRideY     = nil
-            waveRideUntil = 0
+            waveBoostY      = 0
+            lastWaveTouch   = 0
+            currentSurfaceY = BASE_SEA_LEVEL
             DestroyWaterPlatform()
             if hum then
                 pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, true) end)
             end
-            pcall(function()
-                local wp = GetWaterBasePlane()
-                if wp and origWaterSize then
-                    wp.Size = origWaterSize
-                end
-            end)
+            local wp = GetWaterBasePlane()
+            if wp and origWaterSize then
+                isResizingWP = true
+                pcall(function() wp.Size = origWaterSize end)
+                isResizingWP = false
+            end
             return
         end
 
@@ -13609,76 +13625,63 @@ do
             return
         end
 
-        -- Detect if a tall Update 31 rolling wave touched us and dynamically lift the floor to crest height
-        local now        = os.clock()
-        local inWaterNow = false
-        local okSt, st   = pcall(hum.GetState, hum)
-        if okSt and st == Enum.HumanoidStateType.Swimming then
-            inWaterNow    = true
-            local crestY  = math.clamp(hrp.Position.Y - 1.2, detectedSeaY, detectedSeaY + 32)
-            waveRideY     = math.max(waveRideY or detectedSeaY, crestY)
-            waveRideUntil = now + 1.25
-        end
+        WatchWaterHumanoid(hum)
 
-        local overWater, seaY = ProbeAllWaterLayers(hrp.Position, myChar)
-        if inWaterNow then
-            overWater = true
-            seaY      = math.max(seaY, waveRideY or seaY)
+        -- Disable Swimming state cleanly so Roblox never drags you down into a swim loop
+        local okSt, hState = pcall(hum.GetState, hum)
+        if okSt and hState == Enum.HumanoidStateType.Swimming then
+            lastWaveTouch = now
+            waveBoostY    = math.clamp(waveBoostY + 1.0, 0.5, 16.0)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
         end
+        pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false) end)
 
-        pcall(function()
-            hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
-            if inWaterNow then
-                hum:ChangeState(Enum.HumanoidStateType.Running)
+        -- Deep underwater rooms (e.g., Submerged Island below Y = -28): don't trap player under the sea floor
+        if hrp.Position.Y < -28 then
+            if State.WaterWalkPlatform then
+                State.WaterWalkPlatform.CanCollide = false
             end
-        end)
-
-        -- Keep native WaterBase-Plane solid & aligned without touching its X/Z bounds
-        pcall(function()
-            local wp = GetWaterBasePlane()
-            if wp then
-                local neededH = math.clamp(((seaY + 0.35) - wp.Position.Y) * 2, 80, 145)
-                if math.abs(wp.Size.Y - neededH) > 0.5 then
-                    wp.Size = Vector3.new(wp.Size.X, neededH, wp.Size.Z)
-                end
-                wp.CanCollide = not Config.TPToTarget
-            end
-        end)
-
-        if not WorldVisualsFolder.Parent then
-            WorldVisualsFolder.Parent = Workspace
+            return
         end
 
-        local plat = State.WaterWalkPlatform
-        if not plat or not plat.Parent then
-            plat              = Instance.new("Part")
-            plat.Name         = "BFWaterPlatform"
-            plat.Size         = Vector3.new(90, 4, 90)
-            plat.Transparency = 1
-            plat.Anchored     = true
-            plat.CanCollide   = true
-            plat.CanQuery     = false
-            plat.CanTouch     = false
-            plat.Material     = Enum.Material.SmoothPlastic
-            plat.Parent       = WorldVisualsFolder
-            State.WaterWalkPlatform = plat
+        local surfaceTopY  = SampleWaveSurfaceY(hrp.Position, dt)
+        local allowCollide = not Config.TPToTarget
+
+        -- 1. Lock Blox Fruits' native WaterBase-Plane solidly above Y = 0
+        local wp = GetWaterBasePlane()
+        if wp then
+            WatchWaterBasePlane(wp)
+            EnforceWaterBasePlane(wp, surfaceTopY - 0.10, allowCollide)
         end
 
-        -- Top face of 4-stud platform sits at (seaY + 0.45) to keep feet dry over swells
-        local activeCollide = overWater and (not Config.TPToTarget)
-        plat.CanCollide     = activeCollide
-        plat.CFrame         = CFrame.new(hrp.Position.X, seaY - 1.55, hrp.Position.Z)
+        -- 2. Always-solid 160x8x160 invisible water floor directly beneath your X/Z (ZERO flicker!)
+        --    When standing on dry islands (Y > 4), this sits harmlessly beneath the island.
+        --    The instant you step/dash/fall onto water anywhere in any sea, it catches you with 0 dip.
+        local plat = EnsureWaterPlatform()
+        plat.CanCollide = allowCollide
+        plat.CFrame     = CFrame.new(hrp.Position.X, surfaceTopY - PLAT_HALF_THICK, hrp.Position.Z)
 
-        -- Pop cleanly back onto surface if dipped into a wave (safe for Underwater City / Submerged Island)
-        if activeCollide and hrp.Position.Y < (seaY + 2.55) and hrp.Position.Y > (seaY - 24) then
-            local vel = hrp.AssemblyLinearVelocity
+        if not allowCollide then return end
+
+        -- 3. Pre-physics anti-tunnel & dry-foot clamp (scales cleanly for R6, R15, Buddha, Dragon & Venom forms!)
+        local standOffset = ComputeStandOffset(hum, hrp)
+        local minSafeY    = surfaceTopY + standOffset - 0.15
+        local vel         = hrp.AssemblyLinearVelocity
+        local curY        = hrp.Position.Y
+        local predictedY  = curY + (math.min(vel.Y, 0) * dt * 1.5)
+
+        if curY < minSafeY or (vel.Y < -4 and predictedY < minSafeY) then
+            -- Never interfere with upward jumps (vel.Y > 0); only stop downward dips into water
             if vel.Y < 0 then
                 hrp.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
             end
-            hrp.CFrame = CFrame.new(hrp.Position.X, seaY + 3.30, hrp.Position.Z) * hrp.CFrame.Rotation
+            if curY < minSafeY then
+                hrp.CFrame = CFrame.new(hrp.Position.X, surfaceTopY + standOffset + 0.08, hrp.Position.Z) * hrp.CFrame.Rotation
+            end
         end
     end
 
+    -- Pre-physics Stepped loop guarantees fast dashes, falls & SpeedBoost NEVER dip into water
     Core.TrackConn(RunService.Stepped:Connect(function()
         if not State.Running then return end
         if Config.WalkOnWater then
@@ -13688,4 +13691,4 @@ do
         end
     end))
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 15 END: UNIVERSAL UPDATE 31 WALK ON WATER] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 15 END: ZERO-DROP UNIVERSAL WALK ON WATER] <<<<<<<<<<<<<<<<<<<<
