@@ -6161,9 +6161,7 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 9 END: 360° VISUALIZERS & 7-LAYER KEN ESP] <<<<<<<<<<<<<<<<<<<<
-
-
--- >>>>>>>>>>>>>>>>>>>> [SECTION 10A START: INDEPENDENT 360° ATTACK AURA (UPDATE 31 READY)] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 10A START: INDEPENDENT 360° ATTACK AURA (FRUIT-M1-SAFE)] >>>>>>>>>>>>>>>>>>>>
 do
     Aura.RegAttack        = nil
     Aura.RegHit           = nil
@@ -6172,6 +6170,7 @@ do
     Aura.LastNetResolve   = 0
     Aura.LastSendFnScan   = 0
     Aura.LastCtrlScan     = 0
+    Aura.LastFruitM1Tick  = 0
     Aura.ComboStep        = 1
 
     local NON_AURA_EXACT = {
@@ -6305,32 +6304,39 @@ do
         local tool = myChar:FindFirstChildOfClass("Tool")
         if not tool then
             if IsCharacterTransformed(myChar) or myChar:FindFirstChild("LeftClickRemote", true) ~= nil then
-                return true, nil
+                return true, nil, true
             end
-            return false, nil
+            return false, nil, false
         end
 
         local wTypeLow = string.lower(tostring(tool:GetAttribute("WeaponType") or ""))
         local tipLow   = string.lower(tostring(tool.ToolTip or ""))
-        if NON_AURA_TOOLTIPS[wTypeLow] or NON_AURA_TOOLTIPS[tipLow] then return false, tool end
+        if NON_AURA_TOOLTIPS[wTypeLow] or NON_AURA_TOOLTIPS[tipLow] then return false, tool, false end
 
         if tool:FindFirstChild("Eat") or tool:FindFirstChild("EatRemote")
             or tool:FindFirstChild("DropRemote") or tool:FindFirstChild("FruitModel") or tool:FindFirstChild("Store")
         then
-            return false, tool
+            return false, tool, false
         end
 
         local typeVal = tool:FindFirstChild("Type")
         if typeVal and typeVal:IsA("StringValue") and string.lower(typeVal.Value) == "accessory" then
-            return false, tool
+            return false, tool, false
         end
 
         local lowName = string.lower(tool.Name or "")
-        if NON_AURA_EXACT[lowName] then return false, tool end
+        if NON_AURA_EXACT[lowName] then return false, tool, false end
         for i = 1, #NON_AURA_PATTERNS do
-            if string.find(lowName, NON_AURA_PATTERNS[i], 1, true) ~= nil then return false, tool end
+            if string.find(lowName, NON_AURA_PATTERNS[i], 1, true) ~= nil then return false, tool, false end
         end
-        return true, tool
+
+        local isFruit = (
+            wTypeLow == "blox fruit" or wTypeLow == "demon fruit"
+            or tipLow == "blox fruit" or tipLow == "demon fruit"
+            or string.find(tool.Name, "-", 1, true) ~= nil
+            or tool:FindFirstChild("LeftClickRemote") ~= nil
+        )
+        return true, tool, isFruit
     end
 
     local function FindFruitLeftClickRemote(myChar, equippedTool)
@@ -6456,7 +6462,7 @@ do
         local myHrp  = Core.GetRootPart(LocalPlayer)
         if not myChar or not myHrp then return end
 
-        local okWeapon, equippedTool = IsValidAuraWeapon(myChar)
+        local okWeapon, equippedTool, isFruitWeapon = IsValidAuraWeapon(myChar)
         if not okWeapon then return end
 
         if equippedTool then
@@ -6485,24 +6491,36 @@ do
             pcall(function() NetHitAuth.Remote:FireServer(unpack(obfArgs, 1, 6)) end)
         end
 
-        local leftClickRemote = FindFruitLeftClickRemote(myChar, equippedTool)
-        if leftClickRemote then
-            local diff         = basePart.Position - myHrp.Position
-            local dir          = (diff.Magnitude > 0.001) and diff.Unit or myHrp.CFrame.LookVector
-            Aura.ComboStep     = (Aura.ComboStep % 4) + 1
-            State.ComboCounter = Aura.ComboStep
-            pcall(function() leftClickRemote:FireServer(dir, Aura.ComboStep, true) end)
+        -- Fruit M1 LeftClickRemote: throttled cleanly (0.38s), 2 args ONLY (no particle flood!),
+        -- and yields whenever you manually click M1 so Venom / Dragon / Fruit combos never jam.
+        local now = os.clock()
+        local manualM1Recent = SilentAim and SilentAim.State
+            and (now - (SilentAim.State.LastManualFruitM1Tick or 0)) < 0.75
+
+        if not manualM1Recent and (now - (Aura.LastFruitM1Tick or 0)) >= 0.38 then
+            local leftClickRemote = FindFruitLeftClickRemote(myChar, equippedTool)
+            if leftClickRemote then
+                Aura.LastFruitM1Tick = now
+                local diff           = basePart.Position - myHrp.Position
+                local dir            = (diff.Magnitude > 0.001) and diff.Unit or myHrp.CFrame.LookVector
+                Aura.ComboStep       = (Aura.ComboStep % 4) + 1
+                State.ComboCounter   = Aura.ComboStep
+                pcall(function() leftClickRemote:FireServer(dir, Aura.ComboStep) end)
+            end
         end
 
-        local ac = Aura.ActiveController or Core.GetCombatActiveController()
-        if ac then
-            pcall(function()
-                ac.timeToNextAttack = 0
-                ac.attacking        = false
-                ac.blocking         = false
-                ac.increment        = 3
-                ac.hitboxMagnitude  = auraReach
-            end)
+        -- Never mutate CombatFramework combo state while holding a Fruit (prevents Fruit M1 combo lock)
+        if not isFruitWeapon then
+            local ac = Aura.ActiveController or Core.GetCombatActiveController()
+            if ac then
+                pcall(function()
+                    ac.timeToNextAttack = 0
+                    ac.attacking        = false
+                    ac.blocking         = false
+                    ac.increment        = 3
+                    ac.hitboxMagnitude  = auraReach
+                end)
+            end
         end
     end
     Core.ExecuteFastAttack = Aura.ExecuteFastAttack
@@ -6511,9 +6529,7 @@ do
         Aura.Stop()
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 10A END: INDEPENDENT 360° ATTACK AURA] <<<<<<<<<<<<<<<<<<<<
-
-
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 10A END: INDEPENDENT 360° ATTACK AURA (FRUIT-M1-SAFE)] <<<<<<<<<<<<<<<<<<<<
 -- >>>>>>>>>>>>>>>>>>>> [SECTION 10B START: FIXED RED-LINE SILENT SORU & INFINITE SORU] >>>>>>>>>>>>>>>>>>>>
 do
     Soru.CachedChar       = nil
@@ -9350,7 +9366,7 @@ end
 -- Sections: [SECTION 12B - PART 1] ([12.8] -> [12.9])
 -- (Full-Duration Flight Tracker, Shift-Lock-Safe 3D Rotator & Confirmed-Fire Engine)
 -- ============================================================================
--- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & COMBAT-GATED ENGINE] >>>>>>>>>>>>>>>>>>>>
+-- >>>>>>>>>>>>>>>>>>>> [SECTION 12B-1 START: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & FRUIT-M1-SAFE ENGINE] >>>>>>>>>>>>>>>>>>>>
 do
     local Ctx                     = SilentAim._Ctx
     local fnIsKeyDown             = Ctx.fnIsKeyDown
@@ -9371,7 +9387,8 @@ do
     local SA_Cache                = Ctx.SA_Cache
     local FastHook                = Ctx.FastHook
 
-    SA_State.JumpBypassUntil = 0
+    SA_State.JumpBypassUntil       = 0
+    SA_State.LastManualFruitM1Tick = 0
 
     -- ========================================================================
     -- FULL-DURATION FLIGHT & MOUNT TRACKER (PC + MOBILE TAP-TO-FLY COMPATIBLE)
@@ -9401,7 +9418,6 @@ do
         return false
     end
 
-    -- NEVER treat BodyVelocity / LinearVelocity (Air Jump / Dash) as an active skill mover
     function SilentAim.HasActiveSkillBodyMover(hrp)
         if not hrp or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return false end
         if os.clock() < (SA_State.JumpBypassUntil or 0) then return false end
@@ -9494,8 +9510,6 @@ do
 
     -- ========================================================================
     -- [12.8] DRAG-FREE, AIR-JUMP-SAFE & SHIFT-LOCK-SAFE BODY ROTATOR
-    -- - ZERO BodyVelocity / LinearVelocity modification (character NEVER dragged).
-    -- - ZERO Humanoid.AutoRotate locking (Shift Lock / Lock View 100% intact).
     -- ========================================================================
     function SilentAim.RestoreAutoRotate()
         if SA_State.SkillAutoRotateLocked then
@@ -9561,7 +9575,6 @@ do
         local now         = os.clock()
         local inShortSnap = forceConfirmedSnap or (now < (SA_State.BodyTurnEndTick or 0))
 
-        -- Only orient rotational movers; NEVER touch BodyVelocity / LinearVelocity!
         if inShortSnap then
             for _, child in ipairs(fnGetChildren(myHrp)) do
                 if fnIsA(child, "BodyGyro") then
@@ -9583,7 +9596,7 @@ do
     end
 
     -- ========================================================================
-    -- [12.9] ZERO-STALE STATE, COMBAT-ONLY AIM WINDOW & CONFIRMED-FIRE ENGINE
+    -- [12.9] ZERO-STALE STATE, COMBAT-ONLY AIM WINDOW & FRUIT-M1-SAFE REWRITER
     -- ========================================================================
     local HookState = rawget(Env, "__BFSilentState")
     if type(HookState) ~= "table" then
@@ -9634,7 +9647,6 @@ do
     Ctx.HookState      = HookState
     Ctx.MyRunToken     = MyRunToken
 
-    -- Wrap MarkSoruPressed so tapping Flash Step IMMEDIATELY closes any open aim window
     local origMarkSoruPressed = SilentAim.MarkSoruPressed
     function SilentAim.MarkSoruPressed(graceDuration)
         HookState.CombatAimWindowUntil = 0
@@ -9645,19 +9657,26 @@ do
         end
     end
 
-    -- Universal Air Jump / Jump Guard (PC Spacebar + Mobile Jump button -> NEVER blocked!)
+    -- Universal Air Jump / Jump Guard (PC Spacebar + Mobile Jump button -> NEVER blocked)
     Session.Bind(UserInputService.JumpRequest, function()
         SA_State.JumpBypassUntil    = os.clock() + 0.25
         HookState.GunRayWindowUntil = 0
     end)
 
-    -- Mobile World-Tap M1 / Gun Trigger (UI buttons like Jump / Dash / Flashstep have processedByUI == true -> skipped!)
+    -- Mobile World-Tap Trigger: ONLY opens GunRayWindow for Guns (never corrupts Fruit M1 VFX rays!)
     Session.Bind(UserInputService.TouchTapInWorld, function(_, processedByUI)
         if processedByUI then return end
+        local now = os.clock()
+        if HookState.ToolKind == "Fruit" then
+            SA_State.LastManualFruitM1Tick = now
+        end
         if BF.IsAnyAimRoutingEnabled() and HookState.HasCombatTool and FastHook.Ready then
-            local now = os.clock()
-            HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.45)
-            HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
+            if HookState.ToolKind == "Gun" then
+                HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.45)
+                HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
+            elseif HookState.ToolKind == "Fruit" then
+                HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.35)
+            end
         end
     end)
 
@@ -9789,7 +9808,9 @@ do
         Env.__BFLastSkillTick          = now
         HookState.AbilityBypassUntil   = 0
         HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + (armDuration or 1.05))
-        HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + (armDuration or 0.90))
+        if HookState.ToolKind == "Gun" then
+            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + (armDuration or 0.90))
+        end
 
         if FastHook.Ready and SilentAim.IsTargetValid() then
             local liveAim = Predictor.GetLiveSubFramePos(FastHook.ToolKind == "Gun")
@@ -9842,8 +9863,10 @@ do
         SA_State.ConfirmedFireEndTick  = math.max(SA_State.ConfirmedFireEndTick or 0, now + aimDur)
         SA_State.BodyTurnEndTick       = math.max(SA_State.BodyTurnEndTick or 0, now + snapDur)
         HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.75)
-        HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.65)
-        FastHook.IsAttacking           = true
+        if isGun or HookState.ToolKind == "Gun" then
+            HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.65)
+        end
+        FastHook.IsAttacking = true
 
         local aimPos = livePos or Predictor.GetLiveSubFramePos(isGun)
         if not aimPos or aimPos == Vector3.zero then return end
@@ -9858,7 +9881,7 @@ do
 
         SilentAim.SyncToolAimValues(aimPos, liveCF, SA_Cache.AimPart)
 
-        if not SA_State.IsChargingHold and not HookState.ToolHolding then
+        if not isM1 and not SA_State.IsChargingHold and not HookState.ToolHolding then
             Rotator.AlignUpright(true)
         end
 
@@ -9877,7 +9900,7 @@ do
         Hooks.OnConfirmedAttackFire("Skill", duration or 0.16)
     end
 
-    -- Bypass & Remote Redirect Core (Strict Combat-Window Gate: Flashstep & Air Jump 100% Untouched!)
+    -- Bypass & Remote Redirect Core (Clean Fruit M1 + Gun-Only Raycasts + Safe Vector Math)
     do
         local getCallingScriptFn = (type(getcallingscript) == "function") and getcallingscript or nil
 
@@ -9905,8 +9928,6 @@ do
             return false
         end
 
-        -- STRICT GATE: Mouse / Camera / Raycast hooks ONLY fire during an active attack/skill window!
-        -- Walking, Air Jumping, Dashing, or tapping Flash Step while holding a sword/gun/fruit stays 100% NATIVE!
         function Hooks.IsCombatAimWindowOpen()
             local now = os.clock()
             if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then
@@ -9971,8 +9992,18 @@ do
             if not Hooks.IsCombatAimWindowOpen() then
                 return false
             end
-            if isWorkspaceRay and os.clock() < (SA_State.JumpBypassUntil or 0) then
-                return false
+
+            -- Workspace:Raycast (Channel 5) is GUNS ONLY! Never hijacks Fruit M1 VFX/puddle/explosion raycasts or Air Jump!
+            if isWorkspaceRay then
+                if HookState.ToolKind ~= "Gun" then
+                    return false
+                end
+                if os.clock() < (SA_State.JumpBypassUntil or 0) then
+                    return false
+                end
+                if os.clock() >= (tonumber(HookState.GunRayWindowUntil) or 0) then
+                    return false
+                end
             end
 
             local cs = nil
@@ -10071,26 +10102,45 @@ do
             return false
         end
 
-        local function isAimPositionVector(v, rawHit, rootPos, strictMatch)
-            if v.X ~= v.X or v.Y ~= v.Y or v.Z ~= v.Z then return false end
+        -- Mathematically safe Vector3 classifier:
+        -- NEVER turns a relative direction/offset vector into a 6,000-stud world coordinate!
+        local function RewriteVector3Safe(v, aimPos, aimUnit, rawHit, rootPos, strictPos)
+            if v.X ~= v.X or v.Y ~= v.Y or v.Z ~= v.Z then return nil end
             local vMag = v.Magnitude
-            if vMag < 0.01 then return false end
+            if vMag < 0.01 then return nil end
+
+            -- 1. Unit direction vector -> exact unit aim vector (fixes steep up/down too)
+            if vMag >= 0.85 and vMag <= 1.15 then
+                return aimUnit
+            end
+
             local distToRoot = (v - rootPos).Magnitude
-            local tDist      = tonumber(HookState.TargetDist) or math.huge
-            if tDist > 12 and distToRoot <= 8.5 then return false end
-            if tDist <= 12 and distToRoot <= 1.2 then return false end
-            if (SilentCfg.True360OffAngle or Config.CameraLock) and vMag > 4.0 then return true end
-            if rawHit and (v - rawHit).Magnitude <= 160 then return true end
-            local curPred = HookState.PredPos
-            if curPred and (v - curPred).Magnitude <= 65 then return true end
-            if not strictMatch and rawHit then
-                local dVec, rVec = v - rootPos, rawHit - rootPos
-                if dVec.Magnitude >= 8 and rVec.Magnitude >= 8 then
-                    local du, ru = dVec.Unit, rVec.Unit
-                    if (du.X * ru.X + du.Y * ru.Y + du.Z * ru.Z) > 0.30 then return true end
+
+            -- 2. Scaled relative direction/velocity vector near (0,0,0) while player is far from world origin
+            -- Preserves exact original magnitude (never inflates into a 6,000-stud particle explosion!)
+            if vMag <= 500 and distToRoot > 900 then
+                return aimUnit * vMag
+            end
+
+            -- 3. Genuine world aim position (must actually be near the battlefield, not local offset!)
+            local tDist = tonumber(HookState.TargetDist) or math.huge
+            if tDist > 12 and distToRoot <= 8.5 then return nil end
+            if tDist <= 12 and distToRoot <= 1.5 then return nil end
+
+            if distToRoot <= 2500 then
+                if rawHit and (v - rawHit).Magnitude <= 260 then
+                    return aimPos
+                end
+                local curPred = HookState.PredPos
+                if curPred and (v - curPred).Magnitude <= 90 then
+                    return aimPos
+                end
+                if not strictPos and (SilentCfg.True360OffAngle or Config.CameraLock) and distToRoot >= 10 then
+                    return aimPos
                 end
             end
-            return false
+
+            return nil
         end
 
         local function redirectNestedTable(tbl, depth, aimPos, aimUnit, rawHit, rootPos)
@@ -10098,11 +10148,8 @@ do
             local changed = false
             for k, tv in pairs(tbl) do
                 if typeof(tv) == "Vector3" then
-                    if math.abs(tv.Magnitude - 1) <= 0.03 and math.abs(tv.Y) < 0.995 then
-                        tbl[k] = aimUnit; changed = true
-                    elseif isAimPositionVector(tv, rawHit, rootPos, false) then
-                        tbl[k] = aimPos; changed = true
-                    end
+                    local rep = RewriteVector3Safe(tv, aimPos, aimUnit, rawHit, rootPos, false)
+                    if rep then tbl[k] = rep; changed = true end
                 elseif typeof(tv) == "CFrame" then
                     tbl[k]  = ((tv.Position - rootPos).Magnitude > 5.5) and CFrame.lookAt(aimPos, aimPos + aimUnit) or CFrame.lookAt(tv.Position, aimPos)
                     changed = true
@@ -10157,6 +10204,7 @@ do
             local eqTool = HookState.EquippedTool
             local now    = os.clock()
 
+            -- Track F / Z / X / C / V skill signals even when Silent Aim is OFF
             if n >= 1 and type(args[1]) == "string" then
                 local cmdLow = string.lower(args[1])
                 if cmdLow == "f" then
@@ -10181,11 +10229,57 @@ do
                 end
             end
 
+            -- Track manual Fruit M1s even if Silent Aim is OFF so Attack Aura never collides with them
+            if iName == "LeftClickRemote" then
+                SA_State.LastNonFActionTick    = now
+                SA_State.LastManualFruitM1Tick = now
+            end
+
             if not HookState.Active or HookState.HasCombatTool ~= true then return false end
             if not SilentAim.IsTargetValid() then return false end
             if Hooks.IsBypassedActionNow() then return false end
 
-            -- CommE: NEVER touch MousePos unless an active skill/gun attack window is open (keeps Flash Step 100% native!)
+            -- ================================================================
+            -- DEDICATED CLEAN FRUIT M1 HANDLER (VENOM, DRAGON, KITSUNE, YETI, T-REX, ETC.)
+            -- - Rewrites ONLY args[1] (exact unit dir / scaled dir / world pos).
+            -- - NEVER touches combo counter (args[2]), flags, VFX tables, HRP CFrame, or Raycast!
+            -- ================================================================
+            if iName == "LeftClickRemote" then
+                if not Config.CameraLock and not SilentCfg.AllowFruitM1 then return false end
+                if not Hooks.IsSilentHookReady(false, false) then return false end
+
+                local maxM1Dist = Config.CameraLock and 1600 or 280
+                if (tonumber(HookState.TargetDist) or math.huge) > maxM1Dist then return false end
+
+                local aimPos = Hooks.GetAimPosForHook(false)
+                if not aimPos then return false end
+
+                local rootPos = (typeof(HookState.RootPos) == "Vector3" and HookState.RootPos ~= Vector3.zero) and HookState.RootPos or HookState.ShotOrigin
+                local aimDir  = aimPos - rootPos
+                if aimDir.Magnitude <= 0.01 then return false end
+                local aimUnit = aimDir.Unit
+
+                local a1 = args[1]
+                if typeof(a1) == "Vector3" then
+                    local mag = a1.Magnitude
+                    if mag >= 0.01 and mag <= 1.15 then
+                        args[1] = aimUnit
+                        return true
+                    elseif mag > 1.15 and mag <= 500 and (a1 - rootPos).Magnitude > 900 then
+                        args[1] = aimUnit * mag
+                        return true
+                    elseif (a1 - rootPos).Magnitude >= 4.0 and (a1 - rootPos).Magnitude <= 2200 then
+                        args[1] = aimPos
+                        return true
+                    end
+                elseif typeof(a1) == "CFrame" then
+                    args[1] = CFrame.lookAt(a1.Position, aimPos)
+                    return true
+                end
+                return false
+            end
+
+            -- CommE: NEVER touch MousePos unless an active skill/gun attack window is open
             if iName == "CommE" then
                 if n < 2 or type(args[1]) ~= "string" then return false end
                 local cmdLow = string.lower(args[1])
@@ -10225,7 +10319,7 @@ do
                 or (eqTool == nil and isInstanceUnder(selfInst, lpChar))
             if not isNetGun and not isNetSkill and not isToolRemote then return false end
 
-            local fireKind = isNetGun and "Gun" or ((iName == "LeftClickRemote") and "M1" or "Skill")
+            local fireKind = isNetGun and "Gun" or "Skill"
             if n >= 1 and type(args[1]) == "string" then
                 local cmdLow = string.lower(args[1])
                 if IGNORED_COMME_CMDS[cmdLow] or cmdLow == "cancel" or cmdLow == "stop" or cmdLow == "equip" then
@@ -10233,19 +10327,14 @@ do
                 end
             end
 
-            -- Direct weapon/skill remotes pass forMouse = false (they ONLY fire on real attacks, never on Flashstep/AirJump!)
-            if iName == "LeftClickRemote" then
-                SA_State.LastNonFActionTick = now
-                if not Hooks.IsSilentHookReady(true, false) then return false end
-                local maxM1Dist = (HookState.ToolKind == "Gun" or Config.CameraLock) and 1600 or 260
-                if (tonumber(HookState.TargetDist) or math.huge) > maxM1Dist then return false end
-            elseif not Hooks.IsSilentHookReady(isNetGun or HookState.ToolKind == "Gun", false) then
+            if not Hooks.IsSilentHookReady(isNetGun or HookState.ToolKind == "Gun", false) then
                 return false
             end
 
-            -- Open short aim window so any follow-up rays/MousePos for this attack also hit
             HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.65)
-            HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.55)
+            if isNetGun or HookState.ToolKind == "Gun" then
+                HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.55)
+            end
 
             local aimPos = Hooks.GetAimPosForHook(isNetGun or HookState.ToolKind == "Gun")
             if not aimPos then return false end
@@ -10260,11 +10349,8 @@ do
             for i = 1, n do
                 local a = args[i]
                 if typeof(a) == "Vector3" then
-                    if math.abs(a.Magnitude - 1) <= 0.03 and math.abs(a.Y) < 0.995 then
-                        args[i] = aimUnit; changed = true
-                    elseif isAimPositionVector(a, rawHit, rootPos, strictVec) then
-                        args[i] = aimPos; changed = true
-                    end
+                    local rep = RewriteVector3Safe(a, aimPos, aimUnit, rawHit, rootPos, strictVec)
+                    if rep then args[i] = rep; changed = true end
                 elseif typeof(a) == "CFrame" then
                     args[i] = ((a.Position - rootPos).Magnitude > 5.5) and CFrame.lookAt(aimPos, aimPos + aimUnit) or CFrame.lookAt(a.Position, aimPos)
                     changed = true
@@ -10290,7 +10376,7 @@ do
                 end
             end
 
-            if (changed or isNetGun or isNetSkill or (isToolRemote and iName ~= "LeftClickRemote"))
+            if (changed or isNetGun or isNetSkill or isToolRemote)
                 and not SA_State.IsChargingHold
                 and not HookState.ToolHolding
             then
@@ -10319,7 +10405,7 @@ do
         return pos
     end
 end
--- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & COMBAT-GATED ENGINE] <<<<<<<<<<<<<<<<<<<<
+-- <<<<<<<<<<<<<<<<<<<< [SECTION 12B-1 END: FULL FLIGHT TRACKER, DRAG-FREE ROTATOR & FRUIT-M1-SAFE ENGINE] <<<<<<<<<<<<<<<<<<<<
 -- ============================================================================
 -- [PART 6 / 8] BLOX FRUIT-PVP — MODULAR PRODUCTION EDITION (v12.1 / UPDATE 31)
 -- Sections: [SECTION 12B - PART 2] ([12.10])
@@ -10727,7 +10813,7 @@ do
                     end
 
                     -- CHANNEL 5: Workspace Raycast / FindPartOnRay* (Combat Rays >= 16 studs only)
-                    if HookState.Active and rawequal(self, Workspace) then
+                    if HookState.Active and HookState.ToolKind == "Gun" and rawequal(self, Workspace) then
                         if method == "Raycast" then
                             local origin, direction, params = ...
                             if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
@@ -11290,19 +11376,22 @@ do
                 return
             end
 
-            -- PC Left Click (Gun M1 / Fruit M1)
+            -- PC Left Click (Gun M1 / Fruit M1 — Fruit M1s never open GunRayWindow or snap HRP)
             if input.UserInputType == Enum.UserInputType.MouseButton1 then
                 SA_State.LastNonFActionTick = now
+                local tKind = HookState.ToolKind
+                if tKind == "Fruit" then
+                    SA_State.LastManualFruitM1Tick = now
+                end
                 if not BF.IsAnyAimRoutingEnabled() or not HookState.HasCombatTool or not FastHook.Ready then return end
                 if SilentAim.IsSoruActive() or SilentAim.IsFlightActive() or SilentAim.IsNormalDashing() then return end
 
-                local tKind = HookState.ToolKind
-                HookState.GunRayWindowUntil = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
-
                 if tKind == "Gun" and SilentCfg.ApplyGunsM1 then
+                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.45)
+                    HookState.GunRayWindowUntil    = math.max(tonumber(HookState.GunRayWindowUntil) or 0, now + 0.45)
                     Hooks.OnConfirmedAttackFire("Gun", 0.22)
                 elseif tKind == "Fruit" and SilentCfg.AllowFruitM1 then
-                    Hooks.OnConfirmedAttackFire("M1", 0.18)
+                    HookState.CombatAimWindowUntil = math.max(tonumber(HookState.CombatAimWindowUntil) or 0, now + 0.35)
                 end
             end
         end)
